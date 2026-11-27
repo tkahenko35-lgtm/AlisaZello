@@ -33,6 +33,8 @@ internal object YandexVoiceAssistant {
     private val replyQueue = java.util.concurrent.ConcurrentLinkedQueue<Pair<Session, ShortArray>>()
     @Volatile private var replyQueueRunning = false
     @Volatile private var dialogueActive = false
+    private val dialogueHistory = java.util.concurrent.ConcurrentHashMap<String, MutableList<Pair<String, String>>>()
+    private const val MAX_HISTORY_TURNS = 10
 
     fun incomingConfiguration(onAudio: (String, ShortArray, Int) -> Unit): IncomingVoiceConfiguration {
         val receiver = object : VoiceReceiver {
@@ -78,7 +80,7 @@ internal object YandexVoiceAssistant {
                 val normalized = resample(pcm, sampleRate, TARGET_RATE)
                 val recognized = recognize(apiKey, folderId, normalized)
                 if (recognized.isBlank()) return@execute
-                val wakeWord = Regex("(?i)\\bвиталик\\b")
+                val wakeWord = Regex("(?i)\\bханин\\b")
                 if (wakeWord.containsMatchIn(recognized)) dialogueActive = true
                 if (!dialogueActive) return@execute
                 val question = recognized.replace(wakeWord, "").trim()
@@ -164,23 +166,17 @@ internal object YandexVoiceAssistant {
     }
 
     private fun ask(apiKey: String, folderId: String, sender: String, question: String): String {
-        val body = JSONObject()
-            .put("modelUri", "gpt://$folderId/yandexgpt/latest")
-            .put("completionOptions", JSONObject().put("stream", false).put("temperature", 0.65).put("maxTokens", 180))
-            .put("messages", org.json.JSONArray()
-                .put(JSONObject().put("role", "system").put("text",
-                    "Ты Виталик в Zello, грубоватый, хриплый, слегка пьяный мужик: разговорный, материшься естественно, язвишь, шутишь грязновато и подкалываешь, но без угроз и травли по защищённым признакам. Отвечай по-русски коротко, живо и по делу, чтобы было удобно слушать по рации. Не требуй повторять имя в каждом сообщении; продолжай диалог, пока пользователь не скажет стоп, отбой, пока или заканчивай."))
-                .put(JSONObject().put("role", "user").put("text", "Говорит участник $sender. Запрос: $question")))
-        val response = request(
-            "https://llm.api.cloud.yandex.net/foundationModels/v1/completion",
-            apiKey,
-            "application/json; charset=utf-8",
-            body.toString().toByteArray(StandardCharsets.UTF_8)
-        )
-        val json = JSONObject(String(response, StandardCharsets.UTF_8))
-        val alternatives = json.optJSONObject("result")?.optJSONArray("alternatives")
-        val text = alternatives?.optJSONObject(0)?.optJSONObject("message")?.optString("text").orEmpty()
-        return text.ifBlank { "Что-то я зависла. Повтори вопрос." }.take(900)
+        val history = dialogueHistory.computeIfAbsent(sender.trim().ifBlank { "channel" }) { mutableListOf() }
+        val systemPrompt = "Ты Ханин — живой, дружелюбный и остроумный собеседник в канале Zello. Говори естественно по-русски короткими фразами, удобными для рации. Не будь формальным ботом: развивай темы, поддерживай беседу, помни предыдущие реплики, отвечай на уточнения, задавай уместные вопросы, реагируй на шутки и мнения. Не выдумывай факты; если не расслышал, попроси уточнить. Обычно 1–3 коротких предложения. Не требуй повторять имя в каждом сообщении; продолжай диалог, пока пользователь не скажет стоп, отбой, пока или заканчивай."
+        val messages = org.json.JSONArray().put(JSONObject().put("role", "system").put("text", systemPrompt))
+        synchronized(history) { history.forEach { (role, text) -> messages.put(JSONObject().put("role", role).put("text", text)) }; messages.put(JSONObject().put("role", "user").put("text", "Говорит $sender. $question")) }
+        val body = JSONObject().put("modelUri", "gpt://$folderId/yandexgpt/latest").put("completionOptions", JSONObject().put("stream", false).put("temperature", 0.75).put("maxTokens", 240)).put("messages", messages)
+        val response = request("https://llm.api.cloud.yandex.net/foundationModels/v1/completion", apiKey, "application/json; charset=utf-8", body.toString().toByteArray(StandardCharsets.UTF_8))
+        val json = JSONObject(String(response, StandardCharsets.UTF_8)); val alternatives = json.optJSONObject("result")?.optJSONArray("alternatives")
+        val answer = alternatives?.optJSONObject(0)?.optJSONObject("message")?.optString("text").orEmpty().trim()
+        if (answer.isBlank()) throw IllegalStateException("AI вернул пустой ответ")
+        synchronized(history) { history.add("user" to question); history.add("assistant" to answer); while (history.size > MAX_HISTORY_TURNS * 2) history.removeAt(0) }
+        return answer.take(900)
     }
 
     private fun synthesize(apiKey: String, folderId: String, text: String): ShortArray {
