@@ -27,7 +27,8 @@ import org.json.JSONObject
  * It never opens or records the phone microphone.
  */
 internal object YandexVoiceAssistant {
-    // Parallel workers reduce backlog when several people talk in a busy channel.\n    private val worker = Executors.newFixedThreadPool(4)
+    // Parallel workers reduce backlog when several people talk in a busy channel.
+    private val worker = Executors.newFixedThreadPool(4)
     private val main = Handler(Looper.getMainLooper())
     private const val TARGET_RATE = 16000
     private val replyQueue = java.util.concurrent.ConcurrentLinkedQueue<Pair<Session, ShortArray>>()
