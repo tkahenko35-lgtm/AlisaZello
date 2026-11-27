@@ -113,11 +113,48 @@ internal object YandexVoiceAssistant {
         }
     }
 
-    /** Queue replies; start/stop stream calls are marshalled to the UI thread. */
+    /** Replies are serialized. Failed/blocked streams are forcibly released so one item cannot wedge the queue. */
+    private val queueLock = Any()
+    @Volatile private var activeSession: Session? = null
+    @Volatile private var activeStream: OutgoingVoiceStream? = null
+    @Volatile private var activeWatchdog: Runnable? = null
+    @Volatile private var activeCompleted: java.util.concurrent.atomic.AtomicBoolean? = null
+
     fun speakInChannel(session: Session, audio: ShortArray) {
         if (audio.isEmpty()) return
-        replyQueue.add(session to audio.copyOf())
+        synchronized(queueLock) {
+            // Keep a small backlog. If replies pile up, discard the oldest waiting reply.
+            while (replyQueue.size >= 3) replyQueue.poll()
+            replyQueue.add(session to audio.copyOf())
+        }
         main.post { drainReplyQueue() }
+    }
+
+    /** Called by SessionListener when Zello reports a failed outgoing transmission. */
+    fun onOutgoingVoiceError(session: Session, stream: OutgoingVoiceStream) {
+        main.post {
+            if (activeSession === session && activeStream === stream) {
+                activeWatchdog?.let(main::removeCallbacks)
+                runCatching { stream.stop() }
+                activeCompleted?.let { finishOnce(it) }
+            }
+        }
+    }
+
+    /** Called on disconnect/channel replacement to discard that session's pending replies. */
+    fun onSessionEnded(session: Session) {
+        main.post {
+            synchronized(queueLock) {
+                val retained = replyQueue.filter { it.first !== session }
+                replyQueue.clear()
+                retained.forEach(replyQueue::add)
+            }
+            if (activeSession === session) {
+                activeWatchdog?.let(main::removeCallbacks)
+                runCatching { activeStream?.stop() }
+                activeCompleted?.let { finishOnce(it) }
+            }
+        }
     }
 
     private fun drainReplyQueue() {
@@ -126,15 +163,24 @@ internal object YandexVoiceAssistant {
         replyQueueRunning = true
         val (session, audio) = item
         val completed = java.util.concurrent.atomic.AtomicBoolean(false)
-        val watchdog = Runnable { finishOnce(completed) }
-        main.postDelayed(watchdog, 75_000L)
+        activeSession = session
+        activeCompleted = completed
+        val durationMs = audio.size.toLong() * 1000L / TARGET_RATE
+        val watchdog = Runnable {
+            // Stream may be waiting for airtime indefinitely; release it and continue.
+            if (!completed.get()) runCatching { activeStream?.stop() }
+            finishOnce(completed)
+        }
+        activeWatchdog = watchdog
+        main.postDelayed(watchdog, (durationMs + 20_000L).coerceIn(25_000L, 90_000L))
         val source = object : VoiceSource {
             @Volatile private var cancelled = false
             override fun startProvidingAudio(sink: VoiceSink, sampleRate: Int, stream: OutgoingVoiceStream) {
+                activeStream = stream
                 worker.execute {
                     try {
                         var offset = 0
-                        while (!cancelled && offset < audio.size) {
+                        while (!cancelled && offset < audio.size && !completed.get()) {
                             val end = minOf(offset + 320, audio.size)
                             sink.provideAudio(audio.copyOfRange(offset, end))
                             offset = end
@@ -157,18 +203,25 @@ internal object YandexVoiceAssistant {
         }.getOrNull()
         if (stream == null) {
             main.removeCallbacks(watchdog)
-            main.postDelayed({ finishOnce(completed) }, 1800L)
+            main.postDelayed({ finishOnce(completed) }, 1500L)
+        } else {
+            activeStream = stream
         }
     }
 
     private fun finishOnce(completed: java.util.concurrent.atomic.AtomicBoolean) {
         if (!completed.compareAndSet(false, true)) return
+        activeWatchdog?.let(main::removeCallbacks)
+        activeSession = null
+        activeStream = null
+        activeWatchdog = null
+        activeCompleted = null
         finishReplyQueue()
     }
 
     private fun finishReplyQueue() {
         replyQueueRunning = false
-        main.postDelayed({ drainReplyQueue() }, 350L)
+        main.postDelayed({ drainReplyQueue() }, 500L)
     }
 
     private fun recognize(apiKey: String, folderId: String, samples: ShortArray): String {
