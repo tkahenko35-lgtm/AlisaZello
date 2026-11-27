@@ -230,7 +230,7 @@ internal object YandexVoiceAssistant {
     }
 
     private fun isMusicCommand(text: String): Boolean =
-        Regex("(?i)(включи|поставь|запусти|сыграй|воспроизведи|найди и включи|следующ|предыдущ|дальше|назад|пауза|останови|стоп музыка|выключи музыку|продолжи|возобнови|играй дальше|громче|тише)").containsMatchIn(text)
+        Regex("(?i)(включи|поставь|запусти|сыграй|воспроизведи|найди и включи|следующ|предыдущ|дальше|назад|пауза|останови|стоп музы|выключи музы|продолжи|возобнови|играй дальше|громче|тише|музык)").containsMatchIn(text)
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
