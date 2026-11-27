@@ -6,6 +6,8 @@ import android.media.AudioManager
 import android.provider.MediaStore
 import android.app.SearchManager
 import android.view.KeyEvent
+import android.os.Handler
+import android.os.Looper
 
 /**
  * Best-effort control of the user's installed Yandex Music client.
@@ -73,7 +75,10 @@ internal object YandexMusicController {
                 val canHandle = intent.resolveActivity(context.packageManager) != null
                 if (canHandle) {
                     context.startActivity(intent)
-                    "Отправила в установленную Яндекс Музыку запрос: $query. Если приложение поддерживает поиск по голосовой команде, оно начнёт воспроизведение."
+                    // Some client versions open search but do not honor play-from-search playback.
+                    // Follow with media play after the app has had time to foreground.
+                    Handler(Looper.getMainLooper()).postDelayed({ sendMediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY) }, 1400L)
+                    "Открыла поиск в Яндекс Музыке и отправила дополнительную команду воспроизведения: $query."
                 } else {
                     val launch = context.packageManager.getLaunchIntentForPackage(PACKAGE)
                     if (launch != null) {
