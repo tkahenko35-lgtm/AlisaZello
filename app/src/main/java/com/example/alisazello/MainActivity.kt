@@ -181,6 +181,20 @@ private fun AlisaApp() {
     val reconnectHandler = remember { Handler(Looper.getMainLooper()) }
     var reconnectRunnable by remember { mutableStateOf<Runnable?>(null) }
     var reconnectAttempt by remember { mutableIntStateOf(0) }
+    var musicRelay by remember { mutableStateOf<MusicRelay?>(null) }
+    var musicStatus by remember { mutableStateOf("Музыка не передаётся") }
+    val projectionManager = remember(context) { context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager }
+    val projectionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK && result.data != null && zelloSession != null) {
+            val projection = projectionManager.getMediaProjection(result.resultCode, result.data!!)
+            val relay = MusicRelay(projection)
+            if (relay.start(zelloSession!!)) {
+                musicRelay = relay
+                musicStatus = "Захват и передача запущены. Включи музыку в Яндекс Музыке."
+            } else { relay.stop(); musicStatus = "Не удалось запустить передачу аудио." }
+        } else musicStatus = "Разрешение не получено или Zello не подключён."
+    }
+
 
     val channels = remember(context) {
         mutableStateListOf<String>().apply {
@@ -418,6 +432,22 @@ private fun AlisaApp() {
                                 }) { Text("Очистить") }
                             }
                             Text("Ключ вводится только в приложение, не присылай его в чат. Сохранение защищено Android Keystore. Интеграция сервисов Яндекса будет следующим этапом.", color = Color.LightGray, fontSize = 11.sp)
+                        }
+                    }
+                }
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Передача музыки в эфир", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Text(musicStatus, color = Color.LightGray, fontSize = 13.sp)
+                            Button(onClick = {
+                                if (musicRelay != null) { musicRelay?.stop(); musicRelay = null; musicStatus = "Передача остановлена." }
+                                else if (zelloSession == null || connectedChannel == null) musicStatus = "Сначала подключись к каналу."
+                                else projectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+                            }, modifier = Modifier.fillMaxWidth(), enabled = connectedChannel != null) {
+                                Text(if (musicRelay == null) "Разрешить захват и передавать музыку" else "Остановить передачу музыки")
+                            }
+                            Text("После разрешения включи музыку в Яндекс Музыке. Захват зависит от разрешений источника.", color = Color.LightGray, fontSize = 11.sp)
                         }
                     }
                 }
