@@ -186,7 +186,7 @@ private fun AlisaApp() {
     val projectionManager = remember(context) { context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager }
     val projectionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK && result.data != null && zelloSession != null) {
-            val projection = projectionManager.getMediaProjection(result.resultCode, result.data!!)
+            val projection = projectionManager.getMediaProjection(result.resultCode, result.data!!) ?: run { musicStatus = "Android не предоставил доступ к захвату звука."; return@rememberLauncherForActivityResult }
             val relay = MusicRelay(projection)
             if (relay.start(zelloSession!!)) {
                 musicRelay = relay
