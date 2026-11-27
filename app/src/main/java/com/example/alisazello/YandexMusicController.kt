@@ -54,10 +54,11 @@ internal object YandexMusicController {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         if (intent.resolveActivity(context.packageManager) != null) {
+            context.getSharedPreferences("alisa_music_accessibility", Context.MODE_PRIVATE).edit().putString("pending_query", query).putLong("pending_since", System.currentTimeMillis()).apply()
             runCatching { context.startActivity(intent) }.onFailure {
                 return "Не удалось открыть поиск Яндекс Музыки: ${it.message ?: "ошибка"}"
             }
-            Handler(Looper.getMainLooper()).postDelayed({ sendMediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY) }, 2500L)
+            Handler(Looper.getMainLooper()).postDelayed({ sendMediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY) }, 3500L)
             return "Отправила запрос «$query» в Яндекс Музыку и попробовала дать команду Play. Android не сообщает надёжно, начала ли песня играть."
         }
         val launch = context.packageManager.getLaunchIntentForPackage(PACKAGE)
