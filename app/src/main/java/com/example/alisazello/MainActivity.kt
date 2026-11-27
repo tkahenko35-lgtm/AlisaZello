@@ -441,6 +441,8 @@ private fun AlisaApp() {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Передача музыки в эфир", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                             Text(musicStatus, color = Color.LightGray, fontSize = 13.sp)
+                            OutlinedButton(onClick = { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }, modifier = Modifier.fillMaxWidth()) { Text("Включить управление Яндекс Музыкой") }
+                            Text("Один раз включи службу Alisa Radio в настройках специальных возможностей Android. Она поможет выбрать результат поиска.", color = Color.LightGray, fontSize = 11.sp)
                             Button(onClick = {
                                 if (musicRelay != null) { musicRelay?.stop(); musicRelay = null; musicStatus = "Передача остановлена." }
                                 else if (zelloSession == null || connectedChannel == null) musicStatus = "Сначала подключись к каналу."
