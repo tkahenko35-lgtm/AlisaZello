@@ -199,8 +199,9 @@ private fun AlisaApp() {
     val channels = remember(context) {
         mutableStateListOf<String>().apply {
             val saved = preferences.getStringSet("channels", null)
-            addAll((saved ?: emptySet<String>()).distinct())
-            listOf("~Моя Семья~", "Перелом").forEach { defaultChannel ->
+            val obsoleteNames = setOf("~Моя Семья~", "~Мы Семья~", "Умныенелюди", "Умные не люди")
+            addAll((saved ?: emptySet<String>()).distinct().filterNot { it in obsoleteNames })
+            listOf("~Мы семья~", "Перелом", "Умные нелюди").forEach { defaultChannel ->
                 if (!contains(defaultChannel)) add(defaultChannel)
             }
         }
