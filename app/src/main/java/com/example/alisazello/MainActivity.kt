@@ -458,7 +458,7 @@ private fun AlisaApp() {
                     }
                 }
                 item { Text("Мои каналы", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
-                items(channels, key = { it }) { channel ->
+                items(channels.toList().distinct(), key = { channel -> "channel-item-$channel" }) { channel ->
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
                         Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
