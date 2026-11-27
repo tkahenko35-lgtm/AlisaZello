@@ -15,6 +15,10 @@
         android:label="Alisa Radio"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <service android:name=".YandexMusicAccessibilityService" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/yandex_music_accessibility" />
+        </service>
         <activity
             android:name=".MainActivity"
             android:exported="true">
