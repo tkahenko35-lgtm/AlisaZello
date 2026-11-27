@@ -221,7 +221,10 @@ private fun AlisaApp() {
     fun disconnectZello(resetRetry: Boolean = true) {
         reconnectRunnable?.let(reconnectHandler::removeCallbacks)
         reconnectRunnable = null
-        zelloSession?.disconnect()
+        zelloSession?.let { oldSession ->
+            YandexVoiceAssistant.onSessionEnded(oldSession)
+            oldSession.disconnect()
+        }
         zelloSession = null
         connectedChannel = null
         if (resetRetry) reconnectAttempt = 0
@@ -280,6 +283,7 @@ private fun AlisaApp() {
                 connectedChannel = channel
             }
             override fun onDisconnected(session: Session) {
+                YandexVoiceAssistant.onSessionEnded(session)
                 if (zelloSession !== session) return
                 connectedChannel = null
                 zelloSession = null
@@ -300,7 +304,9 @@ private fun AlisaApp() {
                 connectionStatus = "Связь потеряна. Zello переподключается…"
                 return true
             }
-            override fun onOutgoingVoiceError(session: Session, stream: OutgoingVoiceStream, error: OutgoingVoiceStreamError) {}
+            override fun onOutgoingVoiceError(session: Session, stream: OutgoingVoiceStream, error: OutgoingVoiceStreamError) {
+                YandexVoiceAssistant.onOutgoingVoiceError(session, stream)
+            }
             override fun onOutgoingVoiceStateChanged(session: Session, stream: OutgoingVoiceStream) {}
             override fun onOutgoingVoiceProgress(session: Session, stream: OutgoingVoiceStream, positionMs: Int) {}
             override fun onIncomingVoiceWillStart(session: Session, streamInfo: IncomingVoiceStreamInfo): IncomingVoiceConfiguration? {
