@@ -82,7 +82,9 @@ internal object YandexVoiceAssistant {
                 val recognized = recognize(apiKey, folderId, normalized)
                 if (recognized.isBlank()) return@execute
                 val wakeWord = Regex("(?i)\\bханин\\b")
-                if (wakeWord.containsMatchIn(recognized)) dialogueActive = true
+                val musicIntent = isMusicCommand(recognized)
+                // Music requests can activate the assistant even if the wake word was missed in channel noise.
+                if (wakeWord.containsMatchIn(recognized) || musicIntent) dialogueActive = true
                 if (!dialogueActive) return@execute
                 val question = recognized.replace(wakeWord, "").trim()
                 if (Regex("(?i)(стоп|отбой|пока|заканчивай)").containsMatchIn(question)) {
