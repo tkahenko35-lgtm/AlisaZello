@@ -45,7 +45,25 @@ internal object YandexMusicController {
             }
             else -> {
                 val query = text.replace(Regex("(?i)^(пожалуйста[, ]*)?(найди и включи|включи|поставь|запусти|сыграй|воспроизведи)(?:\\s+(?:музыку|песню|трек|композицию))?\\s*"), "").trim()
-                if (query.isBlank()) return "Скажи название песни или исполнителя."
+                if (query.isBlank()) {
+                    val musicIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                        setPackage(PACKAGE)
+                        putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                        putExtra(SearchManager.QUERY, "музыка")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (musicIntent.resolveActivity(context.packageManager) != null) {
+                        context.startActivity(musicIntent)
+                        return "Запускаю поиск музыки в Яндекс Музыке."
+                    }
+                    val launch = context.packageManager.getLaunchIntentForPackage(PACKAGE)
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(launch)
+                        return "Открыла Яндекс Музыку. Название песни можно попросить отдельно."
+                    }
+                    return "Не нашла установленное приложение Яндекс Музыка."
+                }
                 val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
                     setPackage(PACKAGE)
                     putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
