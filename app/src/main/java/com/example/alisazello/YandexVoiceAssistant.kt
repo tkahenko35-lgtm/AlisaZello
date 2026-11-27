@@ -27,8 +27,9 @@ import org.json.JSONObject
  * It never opens or records the phone microphone.
  */
 internal object YandexVoiceAssistant {
-    // Parallel workers reduce backlog when several people talk in a busy channel.
-    private val worker = Executors.newFixedThreadPool(4)
+    // Audio delivery workers and a separate serial request pipeline: prevents overlapping STT/LLM/TTS calls from racing the dialogue state.
+    private val worker = Executors.newFixedThreadPool(3)
+    private val requestWorker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private const val TARGET_RATE = 16000
     private val replyQueue = java.util.concurrent.ConcurrentLinkedQueue<Pair<Session, ShortArray>>()
@@ -76,7 +77,7 @@ internal object YandexVoiceAssistant {
         sampleRate: Int,
         onReply: (String, ShortArray?) -> Unit
     ) {
-        worker.execute {
+        requestWorker.execute {
             try {
                 val normalized = resample(pcm, sampleRate, TARGET_RATE)
                 val recognized = recognize(apiKey, folderId, normalized)
@@ -105,7 +106,9 @@ internal object YandexVoiceAssistant {
                 }
                 onReply(answer, synthesize(apiKey, folderId, answer))
             } catch (e: Exception) {
-                onReply("Не смогла обработать запрос Яндекса: ${safeError(e)}", null)
+                val errorPhrase = "Сбой обработки: ${safeError(e)}"
+                val errorAudio = runCatching { synthesize(apiKey, folderId, errorPhrase) }.getOrNull()
+                onReply(errorPhrase, errorAudio)
             }
         }
     }
@@ -122,6 +125,9 @@ internal object YandexVoiceAssistant {
         val item = replyQueue.poll() ?: return
         replyQueueRunning = true
         val (session, audio) = item
+        val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val watchdog = Runnable { finishOnce(completed) }
+        main.postDelayed(watchdog, 75_000L)
         val source = object : VoiceSource {
             @Volatile private var cancelled = false
             override fun startProvidingAudio(sink: VoiceSink, sampleRate: Int, stream: OutgoingVoiceStream) {
@@ -138,7 +144,8 @@ internal object YandexVoiceAssistant {
                     } finally {
                         main.post {
                             runCatching { stream.stop() }
-                            finishReplyQueue()
+                            main.removeCallbacks(watchdog)
+                            finishOnce(completed)
                         }
                     }
                 }
@@ -149,14 +156,19 @@ internal object YandexVoiceAssistant {
             session.startVoiceMessage(OutgoingVoiceConfiguration(source, TARGET_RATE))
         }.getOrNull()
         if (stream == null) {
-            // SDK rejected/failed to create the outgoing stream; don't pretend it started.
-            main.postDelayed({ finishReplyQueue() }, 1800L)
+            main.removeCallbacks(watchdog)
+            main.postDelayed({ finishOnce(completed) }, 1800L)
         }
+    }
+
+    private fun finishOnce(completed: java.util.concurrent.atomic.AtomicBoolean) {
+        if (!completed.compareAndSet(false, true)) return
+        finishReplyQueue()
     }
 
     private fun finishReplyQueue() {
         replyQueueRunning = false
-        main.postDelayed({ drainReplyQueue() }, 1200L)
+        main.postDelayed({ drainReplyQueue() }, 350L)
     }
 
     private fun recognize(apiKey: String, folderId: String, samples: ShortArray): String {
