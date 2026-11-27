@@ -199,8 +199,10 @@ private fun AlisaApp() {
     val channels = remember(context) {
         mutableStateListOf<String>().apply {
             val saved = preferences.getStringSet("channels", null)
-            addAll(saved ?: emptySet<String>())
-            addAll(listOf("~Моя Семья~", "Перелом"))
+            addAll((saved ?: emptySet<String>()).distinct())
+            listOf("~Моя Семья~", "Перелом").forEach { defaultChannel ->
+                if (!contains(defaultChannel)) add(defaultChannel)
+            }
         }
     }
     LaunchedEffect(channels.toList()) {
