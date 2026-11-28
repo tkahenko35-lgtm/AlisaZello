@@ -86,9 +86,8 @@ internal object YandexVoiceAssistant {
                 if (recognized.isBlank()) return@execute
                 val wakeWord = Regex("(?i)\\bханин\\b")
                 val musicIntent = isMusicCommand(recognized)
-                // Music requests can activate the assistant even if the wake word was missed in channel noise.
-                if (wakeWord.containsMatchIn(recognized) || musicIntent) dialogueActive = true
-                if (!dialogueActive) return@execute
+                // Always react to channel speech; wake word is optional in the open-interaction mode.
+                dialogueActive = true
                 val question = recognized.replace(wakeWord, "").trim()
                 if (Regex("(?i)(стоп|отбой|пока|заканчивай)").containsMatchIn(question)) {
                     dialogueActive = false
@@ -291,7 +290,21 @@ internal object YandexVoiceAssistant {
         val evenLength = bytes.size - (bytes.size % 2)
         val samples = ShortArray(evenLength / 2)
         ByteBuffer.wrap(bytes, 0, evenLength).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
-        return samples
+        return raisePitch(samples, 2.0) // Raise voice by one whole tone (+2 semitones).
+    }
+
+    /** Lightweight pitch increase by changing playback rate; also slightly shortens audio. */
+    private fun raisePitch(input: ShortArray, semitones: Double): ShortArray {
+        if (input.size < 2 || semitones <= 0.0) return input
+        val factor = Math.pow(2.0, semitones / 12.0)
+        val outputSize = (input.size / factor).toInt().coerceAtLeast(1)
+        return ShortArray(outputSize) { i ->
+            val pos = i * factor
+            val left = pos.toInt().coerceIn(0, input.lastIndex)
+            val right = (left + 1).coerceAtMost(input.lastIndex)
+            val frac = pos - left
+            (input[left] * (1.0 - frac) + input[right] * frac).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
     }
 
     private fun request(url: String, apiKey: String, contentType: String, body: ByteArray): ByteArray {
