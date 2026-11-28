@@ -33,7 +33,8 @@ internal object YandexVoiceAssistant {
     private val main = Handler(Looper.getMainLooper())
     private const val TARGET_RATE = 16000
     private data class ReplyItem(val session: Session, val audio: ShortArray, val attempts: Int = 0)
-    private val replyQueue = java.util.concurrent.ConcurrentLinkedQueue<ReplyItem>()\n    private val endedSessions = java.util.concurrent.ConcurrentHashMap.newKeySet<Session>()
+    private val replyQueue = java.util.concurrent.ConcurrentLinkedQueue<ReplyItem>()
+    private val endedSessions = java.util.concurrent.ConcurrentHashMap.newKeySet<Session>()
     @Volatile private var replyQueueRunning = false
     @Volatile private var dialogueActive = false
     private val dialogueHistory = java.util.concurrent.ConcurrentHashMap<String, MutableList<Pair<String, String>>>()
@@ -128,7 +129,8 @@ internal object YandexVoiceAssistant {
         synchronized(queueLock) {
             // Keep a small backlog. If replies pile up, discard the oldest waiting reply.
             while (replyQueue.size >= 3) replyQueue.poll()
-            endedSessions.remove(session)\n            replyQueue.add(ReplyItem(session, audio.copyOf()))
+            endedSessions.remove(session)
+            replyQueue.add(ReplyItem(session, audio.copyOf()))
         }
         main.post { drainReplyQueue() }
     }
@@ -163,23 +165,44 @@ internal object YandexVoiceAssistant {
     private fun drainReplyQueue() {
         if (replyQueueRunning) return
         val item = replyQueue.poll() ?: return
+        if (endedSessions.contains(item.session)) {
+            main.postDelayed({ drainReplyQueue() }, 100L)
+            return
+        }
         replyQueueRunning = true
-        val session = item.session\n        val audio = item.audio
+        val session = item.session
+        val audio = item.audio
         val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val acquired = java.util.concurrent.atomic.AtomicBoolean(false)
         activeSession = session
         activeCompleted = completed
-        val durationMs = audio.size.toLong() * 1000L / TARGET_RATE
-        val watchdog = Runnable {
-            // Stream may be waiting for airtime indefinitely; release it and continue.
-            if (!completed.get()) runCatching { activeStream?.stop() }
-            finishOnce(completed)
+        val airtimeWatchdog = Runnable {
+            if (!acquired.get() && !completed.get()) {
+                runCatching { activeStream?.stop() }
+                if (!endedSessions.contains(session) && item.attempts < MAX_AIRTIME_RETRIES) {
+                    synchronized(queueLock) {
+                        while (replyQueue.size >= 3) replyQueue.poll()
+                        replyQueue.add(ReplyItem(session, audio, item.attempts + 1))
+                    }
+                }
+                finishOnce(completed)
+            }
         }
-        activeWatchdog = watchdog
-        main.postDelayed(watchdog, if (!acquired.get()) RETRY_INTERVAL_MS else (durationMs + 20_000L).coerceIn(25_000L, 90_000L))
+        activeWatchdog = airtimeWatchdog
+        main.postDelayed(airtimeWatchdog, RETRY_INTERVAL_MS)
         val source = object : VoiceSource {
             @Volatile private var cancelled = false
             override fun startProvidingAudio(sink: VoiceSink, sampleRate: Int, stream: OutgoingVoiceStream) {
+                acquired.set(true)
                 activeStream = stream
+                main.removeCallbacks(airtimeWatchdog)
+                val durationWatchdog = Runnable {
+                    if (!completed.get()) runCatching { stream.stop() }
+                    finishOnce(completed)
+                }
+                activeWatchdog = durationWatchdog
+                val durationMs = audio.size.toLong() * 1000L / TARGET_RATE
+                main.postDelayed(durationWatchdog, (durationMs + 20_000L).coerceIn(25_000L, 90_000L))
                 worker.execute {
                     try {
                         var offset = 0
@@ -193,7 +216,7 @@ internal object YandexVoiceAssistant {
                     } finally {
                         main.post {
                             runCatching { stream.stop() }
-                            main.removeCallbacks(watchdog)
+                            main.removeCallbacks(durationWatchdog)
                             finishOnce(completed)
                         }
                     }
@@ -205,8 +228,14 @@ internal object YandexVoiceAssistant {
             session.startVoiceMessage(OutgoingVoiceConfiguration(source, TARGET_RATE))
         }.getOrNull()
         if (stream == null) {
-            main.removeCallbacks(watchdog)
-            main.postDelayed({ finishOnce(completed) }, 1500L)
+            main.removeCallbacks(airtimeWatchdog)
+            if (!endedSessions.contains(session) && item.attempts < MAX_AIRTIME_RETRIES) {
+                synchronized(queueLock) {
+                    while (replyQueue.size >= 3) replyQueue.poll()
+                    replyQueue.add(ReplyItem(session, audio, item.attempts + 1))
+                }
+            }
+            main.postDelayed({ finishOnce(completed) }, 500L)
         } else {
             activeStream = stream
         }
