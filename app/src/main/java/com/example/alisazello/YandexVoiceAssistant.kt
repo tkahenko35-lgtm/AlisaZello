@@ -148,6 +148,7 @@ internal object YandexVoiceAssistant {
 
     /** Called on disconnect/channel replacement to discard that session's pending replies. */
     fun onSessionEnded(session: Session) {
+        endedSessions.add(session)
         main.post {
             synchronized(queueLock) {
                 val retained = replyQueue.filter { it.session !== session }
