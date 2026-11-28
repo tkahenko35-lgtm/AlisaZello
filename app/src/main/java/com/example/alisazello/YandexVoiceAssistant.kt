@@ -33,7 +33,7 @@ internal object YandexVoiceAssistant {
     private val main = Handler(Looper.getMainLooper())
     private const val TARGET_RATE = 16000
     private data class ReplyItem(val session: Session, val audio: ShortArray, val attempts: Int = 0)
-    private val replyQueue = java.util.concurrent.ConcurrentLinkedQueue<ReplyItem>()
+    private val replyQueue = java.util.concurrent.ConcurrentLinkedQueue<ReplyItem>()\n    private val endedSessions = java.util.concurrent.ConcurrentHashMap.newKeySet<Session>()
     @Volatile private var replyQueueRunning = false
     @Volatile private var dialogueActive = false
     private val dialogueHistory = java.util.concurrent.ConcurrentHashMap<String, MutableList<Pair<String, String>>>()
@@ -128,7 +128,7 @@ internal object YandexVoiceAssistant {
         synchronized(queueLock) {
             // Keep a small backlog. If replies pile up, discard the oldest waiting reply.
             while (replyQueue.size >= 3) replyQueue.poll()
-            replyQueue.add(ReplyItem(session, audio.copyOf()))
+            endedSessions.remove(session)\n            replyQueue.add(ReplyItem(session, audio.copyOf()))
         }
         main.post { drainReplyQueue() }
     }
