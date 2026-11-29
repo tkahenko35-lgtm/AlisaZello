@@ -33,7 +33,7 @@ internal object YandexVoiceAssistant {
     private val main = Handler(Looper.getMainLooper())
     private const val TARGET_RATE = 16000
     private data class ReplyItem(val session: Session, val audio: ShortArray, val attempts: Int = 0)
-    private val replyQueue = java.util.concurrent.ConcurrentLinkedQueue<ReplyItem>()
+    private val replyQueue = java.util.concurrent.LinkedBlockingDeque<ReplyItem>()
     private val endedSessions = java.util.concurrent.ConcurrentHashMap.newKeySet<Session>()
     @Volatile private var replyQueueRunning = false
     @Volatile private var dialogueActive = false
@@ -118,7 +118,7 @@ internal object YandexVoiceAssistant {
 
     /** Replies are serialized. Failed/blocked streams are forcibly released so one item cannot wedge the queue. */
     private const val RETRY_INTERVAL_MS = 3000L
-    private const val MAX_AIRTIME_RETRIES = 20 // retry for up to about one minute while waiting for the channel
+    private const val MAX_AIRTIME_RETRIES = 60 // priority retries for up to about three minutes
     private val queueLock = Any()
     @Volatile private var activeSession: Session? = null
     @Volatile private var activeStream: OutgoingVoiceStream? = null
@@ -131,7 +131,7 @@ internal object YandexVoiceAssistant {
             // Keep a small backlog. If replies pile up, discard the oldest waiting reply.
             while (replyQueue.size >= 3) replyQueue.poll()
             endedSessions.remove(session)
-            replyQueue.add(ReplyItem(session, audio.copyOf()))
+            replyQueue.addFirst(ReplyItem(session, audio.copyOf()))
         }
         main.post { drainReplyQueue() }
     }
@@ -154,7 +154,7 @@ internal object YandexVoiceAssistant {
             synchronized(queueLock) {
                 val retained = replyQueue.filter { it.session !== session }
                 replyQueue.clear()
-                retained.forEach(replyQueue::add)
+                retained.forEach(replyQueue::addLast)
             }
             if (activeSession === session) {
                 activeWatchdog?.let(main::removeCallbacks)
@@ -184,7 +184,7 @@ internal object YandexVoiceAssistant {
                 if (!endedSessions.contains(session) && item.attempts < MAX_AIRTIME_RETRIES) {
                     synchronized(queueLock) {
                         while (replyQueue.size >= 3) replyQueue.poll()
-                        replyQueue.add(ReplyItem(session, audio, item.attempts + 1))
+                        replyQueue.addFirst(ReplyItem(session, audio, item.attempts + 1))
                     }
                 }
                 finishOnce(completed)
@@ -234,7 +234,7 @@ internal object YandexVoiceAssistant {
             if (!endedSessions.contains(session) && item.attempts < MAX_AIRTIME_RETRIES) {
                 synchronized(queueLock) {
                     while (replyQueue.size >= 3) replyQueue.poll()
-                    replyQueue.add(ReplyItem(session, audio, item.attempts + 1))
+                    replyQueue.addFirst(ReplyItem(session, audio, item.attempts + 1))
                 }
             }
             main.postDelayed({ finishOnce(completed) }, 500L)
