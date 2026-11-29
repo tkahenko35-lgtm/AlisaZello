@@ -31,6 +31,24 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - name: Prepare offline Piper voice and Sherpa native libraries (x86_64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets/tts app/src/main/jniLibs/x86_64
+          curl -L --retry 3 -o sherpa-android.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-android.tar.bz2
+          mkdir -p sherpa-native
+          tar -xjf sherpa-android.tar.bz2 -C sherpa-native
+          find sherpa-native -type f -name '*.so' | grep x86_64 | while read -r lib; do cp "$lib" app/src/main/jniLibs/x86_64/; done
+          test -f app/src/main/jniLibs/x86_64/libsherpa-onnx-jni.so
+          curl -L --retry 3 -o dmitri.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium.tar.bz2
+          mkdir -p dmitri-model
+          tar -xjf dmitri.tar.bz2 -C dmitri-model
+          model_dir="$(find dmitri-model -type f -name 'ru_RU-dmitri-medium.onnx' -printf '%h\n' | head -n1)"
+          test -n "$model_dir"
+          cp "$model_dir"/ru_RU-dmitri-medium.onnx app/src/main/assets/tts/
+          cp "$model_dir"/tokens.txt app/src/main/assets/tts/
+          cp -a "$model_dir"/espeak-ng-data app/src/main/assets/tts/
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
