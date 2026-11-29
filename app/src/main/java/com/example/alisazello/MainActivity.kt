@@ -344,7 +344,9 @@ private fun AlisaApp() {
                     ) { _, replyAudio ->
                         if (replyAudio != null && latestAssistantEnabled) {
                             reconnectHandler.post { assistantDiagnostic = "Ответ подготовлен; передаю голос в Zello…" }
-                            YandexVoiceAssistant.speakInChannel(session, replyAudio)
+                            YandexVoiceAssistant.speakInChannel(session, replyAudio) { message ->
+                                reconnectHandler.post { assistantDiagnostic = message }
+                            }
                         } else if (replyAudio == null) {
                             reconnectHandler.post { assistantDiagnostic = "Ответ не сформирован: проверь распознавание и Groq." }
                         }
