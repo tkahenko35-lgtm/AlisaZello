@@ -449,34 +449,6 @@ private fun AlisaApp() {
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Yandex AI Studio", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                            Text(if (yandexSaved) "Данные Яндекса сохранены на телефоне." else "API-ключ и ID каталога для распознавания речи, ответов YandexGPT и озвучивания Алисы.", color = Color.LightGray, fontSize = 12.sp)
-                            OutlinedTextField(value = yandexApiKey, onValueChange = { yandexApiKey = it; yandexSaved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("API-ключ Yandex AI Studio") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-                            OutlinedTextField(value = yandexFolderId, onValueChange = { yandexFolderId = it; yandexSaved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("ID каталога Yandex Cloud") }, singleLine = true)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = {
-                                    val key = yandexApiKey.trim()
-                                    val folder = yandexFolderId.trim()
-                                    if (key.isNotEmpty() && folder.isNotEmpty()) {
-                                        runCatching { YandexCredentialStore.save(context, key, folder) }
-                                            .onSuccess { yandexSaved = true }
-                                            .onFailure { yandexSaved = false }
-                                    }
-                                }, modifier = Modifier.weight(1f), enabled = yandexApiKey.isNotBlank() && yandexFolderId.isNotBlank()) { Text("Сохранить Яндекс") }
-                                OutlinedButton(onClick = {
-                                    YandexCredentialStore.clear(context)
-                                    yandexApiKey = ""
-                                    yandexFolderId = ""
-                                    yandexSaved = false
-                                }) { Text("Очистить") }
-                            }
-                            Text("Ключ вводится только в приложение, не присылай его в чат. Сохранение защищено Android Keystore. Интеграция сервисов Яндекса будет следующим этапом.", color = Color.LightGray, fontSize = 11.sp)
-                        }
-                    }
-                }
-                item {
-                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Передача музыки в эфир", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                             Text(musicStatus, color = Color.LightGray, fontSize = 13.sp)
                             OutlinedButton(onClick = { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }, modifier = Modifier.fillMaxWidth()) { Text("Включить управление Яндекс Музыкой") }
