@@ -153,8 +153,8 @@ internal object YandexVoiceAssistant {
     }
 
     /** Replies are serialized. Failed/blocked streams are forcibly released so one item cannot wedge the queue. */
-    private const val RETRY_INTERVAL_MS = 3000L
-    private const val MAX_AIRTIME_RETRIES = 60 // priority retries for up to about three minutes
+    private const val RETRY_INTERVAL_MS = 2000L
+    private const val MAX_AIRTIME_RETRIES = 150 // retry for up to about five minutes
     private val queueLock = Any()
     @Volatile private var activeSession: Session? = null
     @Volatile private var activeStream: OutgoingVoiceStream? = null
@@ -167,7 +167,7 @@ internal object YandexVoiceAssistant {
             // Keep a small backlog. If replies pile up, discard the oldest waiting reply.
             while (replyQueue.size >= 3) replyQueue.poll()
             endedSessions.remove(session)
-            replyQueue.addFirst(ReplyItem(session, audio.copyOf(), onDiagnostic = onDiagnostic))
+            replyQueue.addLast(ReplyItem(session, audio.copyOf(), onDiagnostic = onDiagnostic))
         }
         main.post { drainReplyQueue() }
     }
@@ -211,7 +211,7 @@ internal object YandexVoiceAssistant {
         val session = item.session
         val audio = item.audio
         val onDiagnostic = item.onDiagnostic
-        onDiagnostic("Zello: ставлю голосовой ответ в очередь передачи…")
+        onDiagnostic("Ханин ожидает свободного эфира Zello; очередь передачи активна…")
         val completed = java.util.concurrent.atomic.AtomicBoolean(false)
         val acquired = java.util.concurrent.atomic.AtomicBoolean(false)
         activeSession = session
@@ -270,7 +270,7 @@ internal object YandexVoiceAssistant {
             session.startVoiceMessage(OutgoingVoiceConfiguration(source, TARGET_RATE))
         }.getOrNull()
         if (stream == null) {
-            onDiagnostic("Zello пока не открыл исходящий поток; повторяю попытку…")
+            onDiagnostic("Эфир Zello занят или недоступен; Ханин ждёт и повторит попытку…")
             main.removeCallbacks(airtimeWatchdog)
             if (!endedSessions.contains(session) && item.attempts < MAX_AIRTIME_RETRIES) {
                 synchronized(queueLock) {
