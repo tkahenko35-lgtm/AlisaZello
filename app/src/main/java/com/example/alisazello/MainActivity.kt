@@ -178,7 +178,9 @@ private object SecureTokenStore {
 private fun AlisaApp() {
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("alisa_radio", 0) }
-    var assistantEnabled by remember { mutableStateOf(false) }
+    var assistantEnabled by remember { mutableStateOf(preferences.getBoolean("assistant_enabled", false)) }
+    val latestAssistantEnabled by rememberUpdatedState(assistantEnabled)
+    var assistantDiagnostic by remember { mutableStateOf("Ожидание обращения «Ханин»") }
     var newChannel by remember { mutableStateOf("") }
     var tokenInput by remember { mutableStateOf(SecureTokenStore.read(context)) }
     var tokenSaved by remember { mutableStateOf(tokenInput.isNotBlank()) }
@@ -325,12 +327,26 @@ private fun AlisaApp() {
             override fun onOutgoingVoiceStateChanged(session: Session, stream: OutgoingVoiceStream) {}
             override fun onOutgoingVoiceProgress(session: Session, stream: OutgoingVoiceStream, positionMs: Int) {}
             override fun onIncomingVoiceWillStart(session: Session, streamInfo: IncomingVoiceStreamInfo): IncomingVoiceConfiguration? {
-                if (!assistantEnabled) return null
-                val groq = GroqCredentialStore.read(context).takeIf { it.isNotBlank() } ?: return null
-                return YandexVoiceAssistant.incomingConfiguration { sender, audio, sampleRate ->
-                    YandexVoiceAssistant.processRequest(context, groq, sender, audio, sampleRate) { _, replyAudio ->
-                        if (replyAudio != null && assistantEnabled) {
+                if (!latestAssistantEnabled) {
+                    reconnectHandler.post { assistantDiagnostic = "Ханин выключен — включи помощника на главном экране" }
+                    return null
+                }
+                val groq = GroqCredentialStore.read(context).takeIf { it.isNotBlank() } ?: run {
+                    reconnectHandler.post { assistantDiagnostic = "Не найден Groq API-ключ. Сохрани ключ в настройках приложения." }
+                    return null
+                }
+                reconnectHandler.post { assistantDiagnostic = "Zello передал входящий голосовой поток; ожидаю аудио…" }
+                return YandexVoiceAssistant.incomingConfiguration(
+                    onDiagnostic = { message -> reconnectHandler.post { assistantDiagnostic = message } }
+                ) { sender, audio, sampleRate ->
+                    YandexVoiceAssistant.processRequest(context, groq, sender, audio, sampleRate,
+                        onDiagnostic = { message -> reconnectHandler.post { assistantDiagnostic = message } }
+                    ) { _, replyAudio ->
+                        if (replyAudio != null && latestAssistantEnabled) {
+                            reconnectHandler.post { assistantDiagnostic = "Ответ подготовлен; передаю голос в Zello…" }
                             YandexVoiceAssistant.speakInChannel(session, replyAudio)
+                        } else if (replyAudio == null) {
+                            reconnectHandler.post { assistantDiagnostic = "Ответ не сформирован: проверь распознавание и Groq." }
                         }
                     }
                 }
@@ -380,7 +396,14 @@ private fun AlisaApp() {
                             Spacer(Modifier.height(6.dp))
                             Text(connectionStatus, color = Color.LightGray, fontSize = 13.sp)
                             Spacer(Modifier.height(18.dp))
-                            Button(onClick = { assistantEnabled = !assistantEnabled }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text(if (assistantEnabled) "Выключить" else "Включить") }
+                            Button(onClick = {
+                                assistantEnabled = !assistantEnabled
+                                preferences.edit().putBoolean("assistant_enabled", assistantEnabled).apply()
+                                assistantDiagnostic = if (assistantEnabled) {
+                                    if (GroqCredentialStore.read(context).isBlank()) "Включён, но сначала сохрани Groq API-ключ." else "Ханин включён. Скажи в канал: «Ханин, ты меня слышишь?»"
+                                } else "Ханин выключен"
+                            }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text(if (assistantEnabled) "Выключить" else "Включить") }
+                            Text(assistantDiagnostic, color = Color(0xFFB9C9FF), fontSize = 12.sp)
                         }
                     }
                 }
