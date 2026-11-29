@@ -326,10 +326,9 @@ private fun AlisaApp() {
             override fun onOutgoingVoiceProgress(session: Session, stream: OutgoingVoiceStream, positionMs: Int) {}
             override fun onIncomingVoiceWillStart(session: Session, streamInfo: IncomingVoiceStreamInfo): IncomingVoiceConfiguration? {
                 if (!assistantEnabled) return null
-                val yandex = YandexCredentialStore.read(context) ?: return null
                 val groq = GroqCredentialStore.read(context).takeIf { it.isNotBlank() } ?: return null
                 return YandexVoiceAssistant.incomingConfiguration { sender, audio, sampleRate ->
-                    YandexVoiceAssistant.processRequest(context, yandex.first, yandex.second, groq, sender, audio, sampleRate) { _, replyAudio ->
+                    YandexVoiceAssistant.processRequest(context, groq, sender, audio, sampleRate) { _, replyAudio ->
                         if (replyAudio != null && assistantEnabled) {
                             YandexVoiceAssistant.speakInChannel(session, replyAudio)
                         }
@@ -443,7 +442,7 @@ private fun AlisaApp() {
                                 Button(onClick = { if (groqApiKey.isNotBlank()) runCatching { GroqCredentialStore.save(context, groqApiKey) }.onSuccess { groqSaved = true }.onFailure { groqSaved = false } }, modifier = Modifier.weight(1f), enabled = groqApiKey.isNotBlank()) { Text("Сохранить Groq") }
                                 OutlinedButton(onClick = { GroqCredentialStore.clear(context); groqApiKey = ""; groqSaved = false }) { Text("Очистить") }
                             }
-                            Text("Ключ не отправляй в чат и не добавляй в GitHub. Ответы через Groq; распознавание и озвучивание пока требуют Яндекс.", color = Color.LightGray, fontSize = 11.sp)
+                            Text("Groq используется для распознавания речи и ответов. Голосовой вывод — встроенный движок Android.", color = Color.LightGray, fontSize = 11.sp)
                         }
                     }
                 }
