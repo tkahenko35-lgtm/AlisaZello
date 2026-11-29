@@ -321,8 +321,27 @@ internal object YandexVoiceAssistant {
         } finally { conn.disconnect() }
     }
 
+    private fun cleanForSpeech(input: String): String {
+        var cleaned = input
+            .replace(Regex("\\u0060{3}[^\\n]*"), " ")
+            .replace(Regex("\\u0060+"), " ")
+            .replace(Regex("!\\[[^]]*]\\([^)]*\\)"), " ")
+            .replace(Regex("\\[([^]]+)]\\([^)]*\\)"), "$1")
+            .replace(Regex("(?m)^\\s{0,3}#{1,6}\\s*"), "")
+            .replace(Regex("(?m)^\\s*[-+*]\\s+"), "")
+            .replace(Regex("(?m)^\\s*\\d+[.)]\\s+"), "")
+            .replace(Regex("(?m)^\\s*>\\s*"), "")
+            .replace(Regex("[*_~]{1,3}"), "")
+            .replace(Regex("\\[[^]]*]"), " ")
+            .replace(Regex("[<>|{}]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return cleaned
+    }
+
     private fun synthesize(context: Context, text: String): ShortArray {
-        if (text.isBlank()) throw IllegalStateException("Для синтеза пришёл пустой текст")
+        val spokenText = cleanForSpeech(text)
+        if (spokenText.isBlank()) throw IllegalStateException("После очистки текста для синтеза ничего не осталось")
         return synchronized(piperLock) {
             val engine = piperEngine ?: run {
                 com.github.csukuangfj.piper.phonemize.piperPhonemizeInitialize(context.applicationContext)
@@ -337,7 +356,7 @@ internal object YandexVoiceAssistant {
                 com.k2fsa.sherpa.onnx.OfflineTts(context.assets, config).also { piperEngine = it }
             }
             val language = engine.lang().ifBlank { "ru" }
-            val phonemes = com.github.csukuangfj.piper.phonemize.piperPhonemizeText(text, language)
+            val phonemes = com.github.csukuangfj.piper.phonemize.piperPhonemizeText(spokenText, language)
                 ?: throw IllegalStateException("Piper-phonemize не смог преобразовать текст в фонемы")
             val phonemeCodepoints = try {
                 Array(phonemes.numSentences) { i -> phonemes.getPhonemes(i) }
@@ -352,7 +371,7 @@ internal object YandexVoiceAssistant {
                 throw IllegalStateException("Piper вернул 0 сэмплов (частота " + generated.sampleRate + " Гц)")
             }
             val pcm = ShortArray(generated.samples.size) { i -> (generated.samples[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
-            resample(pcm, (generated.sampleRate * 0.90f).toInt(), TARGET_RATE)
+            resample(pcm, (generated.sampleRate * 0.78f).toInt(), TARGET_RATE)
         }
     }
 
