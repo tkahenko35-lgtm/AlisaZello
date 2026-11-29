@@ -44,7 +44,10 @@ internal object YandexVoiceAssistant {
     private val dialogueHistory = java.util.concurrent.ConcurrentHashMap<String, MutableList<Pair<String, String>>>()
     private const val MAX_HISTORY_TURNS = 10
 
-    fun incomingConfiguration(onAudio: (String, ShortArray, Int) -> Unit): IncomingVoiceConfiguration {
+    fun incomingConfiguration(
+        onDiagnostic: (String) -> Unit = {},
+        onAudio: (String, ShortArray, Int) -> Unit
+    ): IncomingVoiceConfiguration {
         val receiver = object : VoiceReceiver {
             private val buffer = ByteArrayOutputStream()
             @Volatile private var senderName = "участник"
@@ -53,10 +56,12 @@ internal object YandexVoiceAssistant {
             override fun prepare(stream: IncomingVoiceStream, sampleRate: Int) {
                 senderName = stream.sender
                 rate = sampleRate
+                onDiagnostic("Приёмник Zello подготовлен; частота ${sampleRate} Гц")
             }
 
             override fun receive(audio: ShortArray, stream: IncomingVoiceStream) {
                 synchronized(buffer) {
+                    if (buffer.size() == 0) onDiagnostic("Получены аудиоданные Zello; идёт накопление записи…")
                     val bytes = ByteBuffer.allocate(audio.size * 2).order(ByteOrder.LITTLE_ENDIAN)
                     audio.forEach { bytes.putShort(it) }
                     buffer.write(bytes.array())
@@ -65,7 +70,11 @@ internal object YandexVoiceAssistant {
 
             override fun onStreamStopped(stream: IncomingVoiceStream) {
                 val bytes = synchronized(buffer) { buffer.toByteArray().also { buffer.reset() } }
-                if (bytes.isEmpty()) return
+                if (bytes.isEmpty()) {
+                    onDiagnostic("Zello завершил поток, но аудиоданных не поступило")
+                    return
+                }
+                onDiagnostic("Аудио получено: ${bytes.size} байт; отправляю на распознавание…")
                 val samples = ShortArray(bytes.size / 2)
                 ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
                 onAudio(senderName, samples, rate)
@@ -80,18 +89,28 @@ internal object YandexVoiceAssistant {
         sender: String,
         pcm: ShortArray,
         sampleRate: Int,
+        onDiagnostic: (String) -> Unit = {},
         onReply: (String, ShortArray?) -> Unit
     ) {
         requestWorker.execute {
             try {
+                onDiagnostic("Отправляю голос в Groq Whisper…")
                 val normalized = resample(pcm, sampleRate, TARGET_RATE)
                 val recognized = recognize(groqApiKey, normalized)
-                if (recognized.isBlank()) return@execute
+                if (recognized.isBlank()) {
+                    onDiagnostic("Whisper не распознал речь. Попробуй сказать чуть дольше и отчётливее.")
+                    return@execute
+                }
+                onDiagnostic("Речь распознана; проверяю обращение к Ханину…")
                 val wakeWord = Regex("(?i)\\bханин\\b")
                 val musicIntent = isMusicCommand(recognized)
                 // Music requests can activate the assistant even if the wake word was missed in channel noise.
                 if (wakeWord.containsMatchIn(recognized) || musicIntent) dialogueActive = true
-                if (!dialogueActive) return@execute
+                if (!dialogueActive) {
+                    onDiagnostic("Речь распознана, но не услышано имя «Ханин». Ожидаю обращение.")
+                    return@execute
+                }
+                onDiagnostic("Обращение принято; формирую ответ…")
                 val question = recognized.replace(wakeWord, "").trim()
                 if (Regex("(?i)(стоп|отбой|пока|заканчивай)").containsMatchIn(question)) {
                     dialogueActive = false
@@ -104,13 +123,18 @@ internal object YandexVoiceAssistant {
                     onReply(phrase, synthesize(context, phrase))
                     return@execute
                 }
+                onDiagnostic("Запрашиваю ответ у Groq…")
                 val answer = if (isMusicCommand(question)) {
                     UniversalMusicController.handle(context, question)
                 } else {
                     ask(groqApiKey, sender, question)
                 }
-                onReply(answer, synthesize(context, answer))
+                onDiagnostic("Ответ получен; синтезирую русскую речь…")
+                val audio = synthesize(context, answer)
+                onDiagnostic("Речь синтезирована (${audio.size} аудиосэмплов)")
+                onReply(answer, audio)
             } catch (e: Exception) {
+                onDiagnostic("Ошибка обработки: ${safeError(e)}")
                 val errorPhrase = "Сбой обработки: ${safeError(e)}"
                 val errorAudio = runCatching { synthesize(context, errorPhrase) }.getOrNull()
                 onReply(errorPhrase, errorAudio)
