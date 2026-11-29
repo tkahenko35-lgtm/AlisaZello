@@ -326,7 +326,7 @@ internal object YandexVoiceAssistant {
         val latch = CountDownLatch(1)
         val engineRef = java.util.concurrent.atomic.AtomicReference<TextToSpeech?>()
         val file = File(context.cacheDir, "hanin_tts_${System.currentTimeMillis()}.wav")
-        @Volatile var errorMessage: String? = null
+        val errorMessage.set(java.util.concurrent.atomic.AtomicReference<String?>(null)
 
         try {
             val tts = TextToSpeech(context.applicationContext) { status ->
