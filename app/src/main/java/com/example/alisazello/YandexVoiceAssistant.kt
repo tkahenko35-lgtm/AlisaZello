@@ -36,7 +36,12 @@ internal object YandexVoiceAssistant {
     private val requestWorker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private const val TARGET_RATE = 16000
-    private data class ReplyItem(val session: Session, val audio: ShortArray, val attempts: Int = 0)
+    private data class ReplyItem(
+        val session: Session,
+        val audio: ShortArray,
+        val attempts: Int = 0,
+        val onDiagnostic: (String) -> Unit = {}
+    )
     private val replyQueue = java.util.concurrent.LinkedBlockingDeque<ReplyItem>()
     private val endedSessions = java.util.concurrent.ConcurrentHashMap.newKeySet<Session>()
     @Volatile private var replyQueueRunning = false
@@ -151,13 +156,13 @@ internal object YandexVoiceAssistant {
     @Volatile private var activeWatchdog: Runnable? = null
     @Volatile private var activeCompleted: java.util.concurrent.atomic.AtomicBoolean? = null
 
-    fun speakInChannel(session: Session, audio: ShortArray) {
+    fun speakInChannel(session: Session, audio: ShortArray, onDiagnostic: (String) -> Unit = {}) {
         if (audio.isEmpty()) return
         synchronized(queueLock) {
             // Keep a small backlog. If replies pile up, discard the oldest waiting reply.
             while (replyQueue.size >= 3) replyQueue.poll()
             endedSessions.remove(session)
-            replyQueue.addFirst(ReplyItem(session, audio.copyOf()))
+            replyQueue.addFirst(ReplyItem(session, audio.copyOf(), onDiagnostic = onDiagnostic))
         }
         main.post { drainReplyQueue() }
     }
@@ -200,6 +205,8 @@ internal object YandexVoiceAssistant {
         replyQueueRunning = true
         val session = item.session
         val audio = item.audio
+        val onDiagnostic = item.onDiagnostic
+        onDiagnostic("Zello: ставлю голосовой ответ в очередь передачи…")
         val completed = java.util.concurrent.atomic.AtomicBoolean(false)
         val acquired = java.util.concurrent.atomic.AtomicBoolean(false)
         activeSession = session
@@ -210,7 +217,7 @@ internal object YandexVoiceAssistant {
                 if (!endedSessions.contains(session) && item.attempts < MAX_AIRTIME_RETRIES) {
                     synchronized(queueLock) {
                         while (replyQueue.size >= 3) replyQueue.poll()
-                        replyQueue.addFirst(ReplyItem(session, audio, item.attempts + 1))
+                        replyQueue.addFirst(ReplyItem(session, audio, item.attempts + 1, onDiagnostic))
                     }
                 }
                 finishOnce(completed)
@@ -223,6 +230,7 @@ internal object YandexVoiceAssistant {
             override fun startProvidingAudio(sink: VoiceSink, sampleRate: Int, stream: OutgoingVoiceStream) {
                 acquired.set(true)
                 activeStream = stream
+                onDiagnostic("Zello принял исходящий поток; отправляю аудио…")
                 main.removeCallbacks(airtimeWatchdog)
                 val durationWatchdog = Runnable {
                     if (!completed.get()) runCatching { stream.stop() }
@@ -245,6 +253,7 @@ internal object YandexVoiceAssistant {
                         main.post {
                             runCatching { stream.stop() }
                             main.removeCallbacks(durationWatchdog)
+                            onDiagnostic("Передача голосового ответа в Zello завершена")
                             finishOnce(completed)
                         }
                     }
@@ -256,6 +265,7 @@ internal object YandexVoiceAssistant {
             session.startVoiceMessage(OutgoingVoiceConfiguration(source, TARGET_RATE))
         }.getOrNull()
         if (stream == null) {
+            onDiagnostic("Zello пока не открыл исходящий поток; повторяю попытку…")
             main.removeCallbacks(airtimeWatchdog)
             if (!endedSessions.contains(session) && item.attempts < MAX_AIRTIME_RETRIES) {
                 synchronized(queueLock) {
