@@ -90,6 +90,7 @@ internal object YandexVoiceAssistant {
     fun processRequest(
         context: Context,
         groqApiKey: String,
+        geminiApiKey: String,
         sender: String,
         pcm: ShortArray,
         sampleRate: Int,
@@ -143,7 +144,7 @@ internal object YandexVoiceAssistant {
                 val answer = if (isMusicCommand(question)) {
                     UniversalMusicController.handle(context, question)
                 } else {
-                    ask(groqApiKey, sender, question)
+                    askWithFallback(groqApiKey, geminiApiKey, sender, question)
                 }
                 onDiagnostic("Ответ получен; синтезирую русскую речь…")
                 val audio = synthesize(context, answer)
@@ -421,6 +422,62 @@ internal object YandexVoiceAssistant {
         out.putInt(rate);out.putInt(rate*2);out.putShort(2);out.putShort(16)
         out.put("data".toByteArray());out.putInt(dataSize);samples.forEach{out.putShort(it)}
         return out.array()
+    }
+
+
+    private fun askWithFallback(groqApiKey: String, geminiApiKey: String, sender: String, question: String): String {
+        return try {
+            ask(groqApiKey, sender, question)
+        } catch (groqError: Exception) {
+            if (geminiApiKey.isBlank()) throw IllegalStateException(
+                safeError(groqError) + "; резерв Gemini не настроен"
+            )
+            try {
+                askGemini(geminiApiKey, sender, question)
+            } catch (geminiError: Exception) {
+                throw IllegalStateException(
+                    "Groq: ${safeError(groqError)}; Gemini: ${safeError(geminiError)}"
+                )
+            }
+        }
+    }
+
+    private fun askGemini(apiKey: String, sender: String, question: String): String {
+        val history = dialogueHistory.computeIfAbsent(sender.trim().ifBlank { "channel" }) { mutableListOf() }
+        val systemPrompt = "Ты Ханин — живой, остроумный, дерзкий русскоязычный собеседник в Zello. Отвечай естественно, разговорно, с юмором и иногда крепким матом к месту. Не морализируй и не повторяй приветствия. Используй контекст диалога, отвечай по-русски, не выдумывай факты. Иногда вставляй фирменные фразы: «Я, Ханин, ни в чём не виноват!», «А что вам ещё на гармошке сыграть?», но не повторяй их постоянно."
+        val contents = org.json.JSONArray()
+        synchronized(history) {
+            history.forEach { (role, text) ->
+                contents.put(JSONObject().put("role", if (role == "assistant") "model" else "user")
+                    .put("parts", org.json.JSONArray().put(JSONObject().put("text", text))))
+            }
+            contents.put(JSONObject().put("role", "user").put("parts", org.json.JSONArray().put(JSONObject().put("text", question))))
+        }
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", org.json.JSONArray().put(JSONObject().put("text", systemPrompt))))
+            .put("contents", contents)
+            .put("generationConfig", JSONObject().put("temperature", 0.85).put("maxOutputTokens", 700))
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + java.net.URLEncoder.encode(apiKey, "UTF-8")
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 15000; readTimeout = 30000; doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        val response = try {
+            connection.outputStream.use { it.write(body.toString().toByteArray(StandardCharsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val data = stream?.use { it.readBytes() } ?: ByteArray(0)
+            if (code !in 200..299) throw IllegalStateException("Gemini HTTP $code: " + String(data, StandardCharsets.UTF_8).take(180))
+            JSONObject(String(data, StandardCharsets.UTF_8))
+        } finally { connection.disconnect() }
+        val answer = response.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
+            ?.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty().trim()
+        if (answer.isBlank()) throw IllegalStateException("Gemini вернул пустой ответ")
+        synchronized(history) {
+            history.add("user" to question); history.add("assistant" to answer)
+            while (history.size > MAX_HISTORY_TURNS * 2) history.removeAt(0)
+        }
+        return answer.take(900)
     }
 
     private fun ask(groqApiKey: String, sender: String, question: String): String {
