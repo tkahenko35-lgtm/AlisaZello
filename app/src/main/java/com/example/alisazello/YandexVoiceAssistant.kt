@@ -325,20 +325,20 @@ internal object YandexVoiceAssistant {
     private fun synthesize(context: Context, text: String): ShortArray {
         val latch = CountDownLatch(1)
         val engineRef = java.util.concurrent.atomic.AtomicReference<TextToSpeech?>()
-        val file = File(context.cacheDir, "hanin_tts_${System.currentTimeMillis()}.wav")
-        val errorMessage.set(java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val errorMessage = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val file = File(context.cacheDir, "hanin_tts_\${System.currentTimeMillis()}.wav")
 
         try {
             val tts = TextToSpeech(context.applicationContext) { status ->
                 if (status != TextToSpeech.SUCCESS) {
-                    errorMessage = "Не запускается движок Android TTS в BlueStacks (код инициализации: $status). Проверь, что установлен и выбран движок синтеза речи."
+                    errorMessage.set("Не запускается движок Android TTS в BlueStacks (код инициализации: $status). Проверь, что установлен и выбран движок синтеза речи.")
                     latch.countDown()
                     return@TextToSpeech
                 }
 
                 val engine = engineRef.get()
                 if (engine == null) {
-                    errorMessage = "Android TTS запустился, но движок ещё не готов."
+                    errorMessage.set("Android TTS запустился, но движок ещё не готов.")
                     latch.countDown()
                     return@TextToSpeech
                 }
@@ -347,17 +347,17 @@ internal object YandexVoiceAssistant {
                     val languageStatus = engine.setLanguage(Locale("ru", "RU"))
                     when (languageStatus) {
                         TextToSpeech.LANG_MISSING_DATA -> {
-                            errorMessage = "В выбранном движке TTS отсутствуют голосовые данные русского языка. Установи русский голос именно для этого движка."
+                            errorMessage.set("В выбранном движке TTS отсутствуют голосовые данные русского языка. Установи русский голос именно для этого движка.")
                             latch.countDown()
                             return@TextToSpeech
                         }
                         TextToSpeech.LANG_NOT_SUPPORTED -> {
-                            errorMessage = "Выбранный движок TTS не поддерживает русский язык. Выбери Google Speech Services или другой движок с русским голосом."
+                            errorMessage.set("Выбранный движок TTS не поддерживает русский язык. Выбери Google Speech Services или другой движок с русским голосом.")
                             latch.countDown()
                             return@TextToSpeech
                         }
                         else -> if (languageStatus < 0) {
-                            errorMessage = "Движок TTS отклонил русский язык (код: $languageStatus)."
+                            errorMessage.set("Движок TTS отклонил русский язык (код: $languageStatus).")
                             latch.countDown()
                             return@TextToSpeech
                         }
@@ -369,18 +369,17 @@ internal object YandexVoiceAssistant {
                         override fun onStart(id: String) {}
                         override fun onDone(id: String) { latch.countDown() }
                         override fun onError(id: String) {
-                            errorMessage = "Движок TTS не смог создать аудиофайл с русской речью."
+                            errorMessage.set("Движок TTS не смог создать аудиофайл с русской речью.")
                             latch.countDown()
                         }
                     })
-                    val params = android.os.Bundle()
-                    val result = engine.synthesizeToFile(text, params, file, "hanin_${System.currentTimeMillis()}")
+                    val result = engine.synthesizeToFile(text, android.os.Bundle(), file, "hanin_\${System.currentTimeMillis()}")
                     if (result != TextToSpeech.SUCCESS) {
-                        errorMessage = "Движок TTS отказался синтезировать речь (код: $result)."
+                        errorMessage.set("Движок TTS отказался синтезировать речь (код: $result).")
                         latch.countDown()
                     }
                 } catch (t: Throwable) {
-                    errorMessage = "Ошибка движка TTS: ${t.message ?: t.javaClass.simpleName}"
+                    errorMessage.set("Ошибка движка TTS: \${t.message ?: t.javaClass.simpleName}")
                     latch.countDown()
                 }
             }
@@ -389,7 +388,7 @@ internal object YandexVoiceAssistant {
             if (!latch.await(45, TimeUnit.SECONDS)) {
                 throw IllegalStateException("Движок TTS не завершил синтез за 45 секунд. Возможно, служба озвучивания зависла в BlueStacks.")
             }
-            errorMessage?.let { throw IllegalStateException(it) }
+            errorMessage.get()?.let { throw IllegalStateException(it) }
 
             if (!file.exists() || file.length() < 44L) {
                 throw IllegalStateException("Движок TTS сообщил об успехе, но не создал WAV-файл с голосом.")
