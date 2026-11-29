@@ -1,6 +1,11 @@
 package com.example.alisazello
 
 import android.content.Context
+import android.speech.tts.TextToSpeech
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import android.os.Handler
 import android.os.Looper
 import com.zello.channel.sdk.IncomingVoiceConfiguration
@@ -23,7 +28,7 @@ import org.json.JSONObject
 
 /**
  * Speech pipeline for Zello channel audio:
- * incoming Zello PCM -> Yandex SpeechKit STT -> YandexGPT -> SpeechKit TTS -> Zello PCM.
+ * incoming Zello PCM -> Groq Whisper STT -> Groq chat -> Android TTS -> Zello PCM.
  * It never opens or records the phone microphone.
  */
 internal object YandexVoiceAssistant {
@@ -72,8 +77,6 @@ internal object YandexVoiceAssistant {
 
     fun processRequest(
         context: Context,
-        apiKey: String,
-        folderId: String,
         groqApiKey: String,
         sender: String,
         pcm: ShortArray,
@@ -83,7 +86,7 @@ internal object YandexVoiceAssistant {
         requestWorker.execute {
             try {
                 val normalized = resample(pcm, sampleRate, TARGET_RATE)
-                val recognized = recognize(apiKey, folderId, normalized)
+                val recognized = recognize(groqApiKey, normalized)
                 if (recognized.isBlank()) return@execute
                 val wakeWord = Regex("(?i)\\bханин\\b")
                 val musicIntent = isMusicCommand(recognized)
@@ -94,7 +97,7 @@ internal object YandexVoiceAssistant {
                 if (Regex("(?i)(стоп|отбой|пока|заканчивай)").containsMatchIn(question)) {
                     dialogueActive = false
                     val phrase = "Ладно, отбой. Зови, когда опять понадоблюсь."
-                    onReply(phrase, synthesize(apiKey, folderId, phrase))
+                    onReply(phrase, synthesize(context, phrase))
                     return@execute
                 }
                 if (question.isBlank()) {
@@ -107,10 +110,10 @@ internal object YandexVoiceAssistant {
                 } else {
                     ask(groqApiKey, sender, question)
                 }
-                onReply(answer, synthesize(apiKey, folderId, answer))
+                onReply(answer, synthesize(context, answer))
             } catch (e: Exception) {
                 val errorPhrase = "Сбой обработки: ${safeError(e)}"
-                val errorAudio = runCatching { synthesize(apiKey, folderId, errorPhrase) }.getOrNull()
+                val errorAudio = runCatching { synthesize(context, errorPhrase) }.getOrNull()
                 onReply(errorPhrase, errorAudio)
             }
         }
@@ -258,13 +261,86 @@ internal object YandexVoiceAssistant {
         main.postDelayed({ drainReplyQueue() }, 500L)
     }
 
-    private fun recognize(apiKey: String, folderId: String, samples: ShortArray): String {
-        val audio = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-        samples.forEach { audio.putShort(it) }
-        val url = "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize" +
-            "?lang=ru-RU&topic=general&format=lpcm&sampleRateHertz=16000&folderId=" + enc(folderId)
-        val response = request(url, apiKey, "application/octet-stream", audio.array())
-        return JSONObject(String(response, StandardCharsets.UTF_8)).optString("result")
+    private fun recognize(apiKey: String, samples: ShortArray): String {
+        val wav = pcmWav(samples, TARGET_RATE)
+        val boundary = "----HaninBoundary" + System.currentTimeMillis()
+        val conn = (URL("https://api.groq.com/openai/v1/audio/transcriptions").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 20000; readTimeout = 60000; doOutput = true
+            setRequestProperty("Authorization", "Bearer $apiKey")
+            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+        }
+        val payload = ByteArrayOutputStream()
+        payload.write("--$boundary\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-large-v3-turbo\r\n".toByteArray())
+        payload.write("--$boundary\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nru\r\n".toByteArray())
+        payload.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\nContent-Type: audio/wav\r\n\r\n".toByteArray())
+        payload.write(wav); payload.write("\r\n--$boundary--\r\n".toByteArray())
+        return try {
+            conn.outputStream.use { it.write(payload.toByteArray()) }
+            val code=conn.responseCode; val stream=if(code in 200..299) conn.inputStream else conn.errorStream
+            val data=stream?.use{it.readBytes()}?:ByteArray(0)
+            if(code !in 200..299) throw IllegalStateException("Groq STT HTTP $code: "+String(data,StandardCharsets.UTF_8).take(160))
+            JSONObject(String(data,StandardCharsets.UTF_8)).optString("text").trim()
+        } finally { conn.disconnect() }
+    }
+
+    private fun synthesize(context: Context, text: String): ShortArray {
+        val latch=CountDownLatch(1)
+        var engine:TextToSpeech?=null
+        var output:ShortArray=ShortArray(0)
+        var error:Throwable?=null
+        val file=File(context.cacheDir,"hanin_tts_${System.currentTimeMillis()}.wav")
+        engine=TextToSpeech(context) { status ->
+            if(status != TextToSpeech.SUCCESS){error=IllegalStateException("Android TTS недоступен");latch.countDown();return@TextToSpeech}
+            try {
+                engine?.language=Locale("ru","RU")
+                engine?.setSpeechRate(0.92f)
+                engine?.setPitch(0.82f)
+                val utterance="hanin_${System.currentTimeMillis()}"
+                engine?.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){
+                    override fun onStart(id:String){}
+                    override fun onDone(id:String){latch.countDown()}
+                    override fun onError(id:String){error=IllegalStateException("Ошибка озвучивания");latch.countDown()}
+                })
+                val params=android.os.Bundle()
+                engine?.synthesizeToFile(text,params,file,utterance)
+            } catch(t:Throwable){error=t;latch.countDown()}
+        }
+        if(!latch.await(45,TimeUnit.SECONDS)) error=IllegalStateException("Таймаут синтеза речи")
+        runCatching { engine?.shutdown() }
+        if(error!=null) throw IllegalStateException(error?.message ?: "TTS failed")
+        try {
+            val bytes=file.readBytes()
+            val dataOffset=findWavDataOffset(bytes)
+            val pcmBytes=bytes.copyOfRange(dataOffset,bytes.size)
+            val even=pcmBytes.size-pcmBytes.size%2
+            val raw=ShortArray(even/2)
+            ByteBuffer.wrap(pcmBytes,0,even).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(raw)
+            output=resample(raw,22050,TARGET_RATE)
+            // pitch processing avoided; pitch/rate settings are engine-specific
+        } finally { file.delete() }
+        return output
+    }
+
+    private fun findWavDataOffset(bytes:ByteArray):Int {
+        if(bytes.size<44) throw IllegalStateException("TTS audio file too short")
+        var pos=12
+        while(pos+8<=bytes.size){
+            val id=String(bytes,pos,4,StandardCharsets.US_ASCII)
+            val size=ByteBuffer.wrap(bytes,pos+4,4).order(ByteOrder.LITTLE_ENDIAN).int
+            if(id=="data") return pos+8
+            pos+=8+size+(size and 1)
+        }
+        throw IllegalStateException("WAV data chunk not found")
+    }
+
+    private fun pcmWav(samples:ShortArray,rate:Int):ByteArray {
+        val dataSize=samples.size*2
+        val out=ByteBuffer.allocate(44+dataSize).order(ByteOrder.LITTLE_ENDIAN)
+        out.put("RIFF".toByteArray());out.putInt(36+dataSize);out.put("WAVE".toByteArray())
+        out.put("fmt ".toByteArray());out.putInt(16);out.putShort(1);out.putShort(1)
+        out.putInt(rate);out.putInt(rate*2);out.putShort(2);out.putShort(16)
+        out.put("data".toByteArray());out.putInt(dataSize);samples.forEach{out.putShort(it)}
+        return out.array()
     }
 
     private fun ask(groqApiKey: String, sender: String, question: String): String {
