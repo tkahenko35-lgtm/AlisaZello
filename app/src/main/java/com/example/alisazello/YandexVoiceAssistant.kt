@@ -270,7 +270,7 @@ internal object YandexVoiceAssistant {
             if (!endedSessions.contains(session) && item.attempts < MAX_AIRTIME_RETRIES) {
                 synchronized(queueLock) {
                     while (replyQueue.size >= 3) replyQueue.poll()
-                    replyQueue.addFirst(ReplyItem(session, audio, item.attempts + 1))
+                    replyQueue.addFirst(ReplyItem(session, audio, item.attempts + 1, onDiagnostic))
                 }
             }
             main.postDelayed({ finishOnce(completed) }, 500L)
