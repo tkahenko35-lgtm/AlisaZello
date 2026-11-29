@@ -106,17 +106,23 @@ internal object YandexVoiceAssistant {
                     onDiagnostic("Whisper не распознал речь. Попробуй сказать чуть дольше и отчётливее.")
                     return@execute
                 }
-                onDiagnostic("Речь распознана; проверяю обращение к Ханину…")
-                val wakeWord = Regex("(?i)\\bханин\\b")
+                val normalizedText = recognized.lowercase(Locale.ROOT)
+                    .replace('ё', 'е')
+                    .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                onDiagnostic("Whisper распознал: «${recognized.take(140)}»")
+                // Russian ASR may return inflected forms or a slightly altered ending of the wake word.
+                val wakeWord = Regex("(?iu)(?<![\\p{L}])ханин(?:ь|а|у|ом|е)?(?![\\p{L}])")
                 val musicIntent = isMusicCommand(recognized)
                 // Music requests can activate the assistant even if the wake word was missed in channel noise.
-                if (wakeWord.containsMatchIn(recognized) || musicIntent) dialogueActive = true
+                if (wakeWord.containsMatchIn(normalizedText) || musicIntent) dialogueActive = true
                 if (!dialogueActive) {
-                    onDiagnostic("Речь распознана, но не услышано имя «Ханин». Ожидаю обращение.")
+                    onDiagnostic("Whisper услышал: «${recognized.take(140)}», но не распознал обращение «Ханин». Скажи: «Ханин, ...»")
                     return@execute
                 }
                 onDiagnostic("Обращение принято; формирую ответ…")
-                val question = recognized.replace(wakeWord, "").trim()
+                val question = wakeWord.replace(normalizedText, "").trim()
                 if (Regex("(?i)(стоп|отбой|пока|заканчивай)").containsMatchIn(question)) {
                     dialogueActive = false
                     val phrase = "Ладно, отбой. Зови, когда опять понадоблюсь."
