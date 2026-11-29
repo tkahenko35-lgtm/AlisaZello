@@ -20,7 +20,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
-import org.json.JSONObject
+import org.json.JSONObject\nimport com.github.csukuangfj.piper.phonemize.piperPhonemizeInitialize\nimport com.github.csukuangfj.piper.phonemize.piperPhonemizeText
 
 /**
  * Speech pipeline for Zello channel audio:
@@ -320,14 +320,35 @@ internal object YandexVoiceAssistant {
     }
 
     private fun synthesize(context: Context, text: String): ShortArray {
+        if (text.isBlank()) throw IllegalStateException("Для синтеза пришёл пустой текст")
         return synchronized(piperLock) {
             val engine = piperEngine ?: run {
-                val vits = com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig(model = "tts/ru_RU-dmitri-medium.onnx", tokens = "tts/tokens.txt", dataDir = "tts/espeak-ng-data")
-                val config = com.k2fsa.sherpa.onnx.OfflineTtsConfig(model = com.k2fsa.sherpa.onnx.OfflineTtsModelConfig(vits = vits, numThreads = 2, provider = "cpu"), maxNumSentences = 1)
+                com.github.csukuangfj.piper.phonemize.piperPhonemizeInitialize(context.applicationContext)
+                val vitsConfig = com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig(
+                    model = "tts/ru_RU-dmitri-medium.onnx",
+                    tokens = "tts/tokens.txt"
+                )
+                val config = com.k2fsa.sherpa.onnx.OfflineTtsConfig(
+                    model = com.k2fsa.sherpa.onnx.OfflineTtsModelConfig(vits = vitsConfig, numThreads = 2, provider = "cpu"),
+                    maxNumSentences = 1
+                )
                 com.k2fsa.sherpa.onnx.OfflineTts(context.assets, config).also { piperEngine = it }
             }
-            val generated = engine.generate(text, sid = 0, speed = 0.94f)
-            if (generated.samples.isEmpty() || generated.sampleRate <= 0) throw IllegalStateException("Piper создал пустую аудиозапись")
+            val language = engine.lang().ifBlank { "ru" }
+            val phonemes = com.github.csukuangfj.piper.phonemize.piperPhonemizeText(text, language)
+                ?: throw IllegalStateException("Piper-phonemize не смог преобразовать текст в фонемы")
+            val phonemeCodepoints = try {
+                Array(phonemes.numSentences) { i -> phonemes.getPhonemes(i) }
+            } finally {
+                phonemes.close()
+            }
+            val generated = engine.generateWithConfig(
+                text = "",
+                config = com.k2fsa.sherpa.onnx.GenerationConfig(sid = 0, speed = 0.94f, phonemeCodepoints = phonemeCodepoints)
+            )
+            if (generated.samples.isEmpty() || generated.sampleRate <= 0) {
+                throw IllegalStateException("Piper вернул 0 сэмплов (частота " + generated.sampleRate + " Гц)")
+            }
             val pcm = ShortArray(generated.samples.size) { i -> (generated.samples[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
             resample(pcm, generated.sampleRate, TARGET_RATE)
         }
