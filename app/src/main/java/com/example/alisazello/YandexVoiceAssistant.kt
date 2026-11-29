@@ -323,37 +323,85 @@ internal object YandexVoiceAssistant {
     }
 
     private fun synthesize(context: Context, text: String): ShortArray {
-        val latch=CountDownLatch(1)
-        var engine:TextToSpeech?=null
-        var output:ShortArray=ShortArray(0)
-        var error:Throwable?=null
-        val file=File(context.cacheDir,"hanin_tts_${System.currentTimeMillis()}.wav")
-        engine=TextToSpeech(context) { status ->
-            if(status != TextToSpeech.SUCCESS){error=IllegalStateException("Android TTS недоступен");latch.countDown();return@TextToSpeech}
-            try {
-                engine?.language=Locale("ru","RU")
-                engine?.setSpeechRate(0.92f)
-                engine?.setPitch(0.82f)
-                val utterance="hanin_${System.currentTimeMillis()}"
-                engine?.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){
-                    override fun onStart(id:String){}
-                    override fun onDone(id:String){latch.countDown()}
-                    override fun onError(id:String){error=IllegalStateException("Ошибка озвучивания");latch.countDown()}
-                })
-                val params=android.os.Bundle()
-                engine?.synthesizeToFile(text,params,file,utterance)
-            } catch(t:Throwable){error=t;latch.countDown()}
-        }
-        if(!latch.await(45,TimeUnit.SECONDS)) error=IllegalStateException("Таймаут синтеза речи")
-        runCatching { engine?.shutdown() }
-        if(error!=null) throw IllegalStateException(error?.message ?: "TTS failed")
+        val latch = CountDownLatch(1)
+        val engineRef = java.util.concurrent.atomic.AtomicReference<TextToSpeech?>()
+        val file = File(context.cacheDir, "hanin_tts_${System.currentTimeMillis()}.wav")
+        @Volatile var errorMessage: String? = null
+
         try {
-            val bytes=file.readBytes()
-            val wav = parsePcmWav(bytes)
-            output=resample(wav.samples,wav.sampleRate,TARGET_RATE)
-            // pitch processing avoided; pitch/rate settings are engine-specific
-        } finally { file.delete() }
-        return output
+            val tts = TextToSpeech(context.applicationContext) { status ->
+                if (status != TextToSpeech.SUCCESS) {
+                    errorMessage = "Не запускается движок Android TTS в BlueStacks (код инициализации: $status). Проверь, что установлен и выбран движок синтеза речи."
+                    latch.countDown()
+                    return@TextToSpeech
+                }
+
+                val engine = engineRef.get()
+                if (engine == null) {
+                    errorMessage = "Android TTS запустился, но движок ещё не готов."
+                    latch.countDown()
+                    return@TextToSpeech
+                }
+
+                try {
+                    val languageStatus = engine.setLanguage(Locale("ru", "RU"))
+                    when (languageStatus) {
+                        TextToSpeech.LANG_MISSING_DATA -> {
+                            errorMessage = "В выбранном движке TTS отсутствуют голосовые данные русского языка. Установи русский голос именно для этого движка."
+                            latch.countDown()
+                            return@TextToSpeech
+                        }
+                        TextToSpeech.LANG_NOT_SUPPORTED -> {
+                            errorMessage = "Выбранный движок TTS не поддерживает русский язык. Выбери Google Speech Services или другой движок с русским голосом."
+                            latch.countDown()
+                            return@TextToSpeech
+                        }
+                        else -> if (languageStatus < 0) {
+                            errorMessage = "Движок TTS отклонил русский язык (код: $languageStatus)."
+                            latch.countDown()
+                            return@TextToSpeech
+                        }
+                    }
+
+                    engine.setSpeechRate(0.92f)
+                    engine.setPitch(0.82f)
+                    engine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                        override fun onStart(id: String) {}
+                        override fun onDone(id: String) { latch.countDown() }
+                        override fun onError(id: String) {
+                            errorMessage = "Движок TTS не смог создать аудиофайл с русской речью."
+                            latch.countDown()
+                        }
+                    })
+                    val params = android.os.Bundle()
+                    val result = engine.synthesizeToFile(text, params, file, "hanin_${System.currentTimeMillis()}")
+                    if (result != TextToSpeech.SUCCESS) {
+                        errorMessage = "Движок TTS отказался синтезировать речь (код: $result)."
+                        latch.countDown()
+                    }
+                } catch (t: Throwable) {
+                    errorMessage = "Ошибка движка TTS: ${t.message ?: t.javaClass.simpleName}"
+                    latch.countDown()
+                }
+            }
+            engineRef.set(tts)
+
+            if (!latch.await(45, TimeUnit.SECONDS)) {
+                throw IllegalStateException("Движок TTS не завершил синтез за 45 секунд. Возможно, служба озвучивания зависла в BlueStacks.")
+            }
+            errorMessage?.let { throw IllegalStateException(it) }
+
+            if (!file.exists() || file.length() < 44L) {
+                throw IllegalStateException("Движок TTS сообщил об успехе, но не создал WAV-файл с голосом.")
+            }
+            val wav = parsePcmWav(file.readBytes())
+            val output = resample(wav.samples, wav.sampleRate, TARGET_RATE)
+            if (output.isEmpty()) throw IllegalStateException("Движок TTS создал пустую аудиозапись.")
+            return output
+        } finally {
+            runCatching { engineRef.getAndSet(null)?.shutdown() }
+            runCatching { file.delete() }
+        }
     }
 
     private data class ParsedWav(val sampleRate:Int,val samples:ShortArray)
