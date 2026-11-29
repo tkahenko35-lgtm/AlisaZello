@@ -326,7 +326,7 @@ internal object YandexVoiceAssistant {
         val latch = CountDownLatch(1)
         val engineRef = java.util.concurrent.atomic.AtomicReference<TextToSpeech?>()
         val errorMessage = java.util.concurrent.atomic.AtomicReference<String?>(null)
-        val file = File(context.cacheDir, "hanin_tts_\${System.currentTimeMillis()}.wav")
+        val file = File(context.cacheDir, "hanin_tts_${System.currentTimeMillis()}.wav")
 
         try {
             val tts = TextToSpeech(context.applicationContext) { status ->
@@ -373,13 +373,13 @@ internal object YandexVoiceAssistant {
                             latch.countDown()
                         }
                     })
-                    val result = engine.synthesizeToFile(text, android.os.Bundle(), file, "hanin_\${System.currentTimeMillis()}")
+                    val result = engine.synthesizeToFile(text, android.os.Bundle(), file, "hanin_${System.currentTimeMillis()}")
                     if (result != TextToSpeech.SUCCESS) {
                         errorMessage.set("Движок TTS отказался синтезировать речь (код: $result).")
                         latch.countDown()
                     }
                 } catch (t: Throwable) {
-                    errorMessage.set("Ошибка движка TTS: \${t.message ?: t.javaClass.simpleName}")
+                    errorMessage.set("Ошибка движка TTS: ${t.message ?: t.javaClass.simpleName}")
                     latch.countDown()
                 }
             }
