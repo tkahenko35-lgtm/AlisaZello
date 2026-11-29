@@ -74,6 +74,7 @@ internal object YandexVoiceAssistant {
         context: Context,
         apiKey: String,
         folderId: String,
+        groqApiKey: String,
         sender: String,
         pcm: ShortArray,
         sampleRate: Int,
@@ -104,7 +105,7 @@ internal object YandexVoiceAssistant {
                 val answer = if (isMusicCommand(question)) {
                     UniversalMusicController.handle(context, question)
                 } else {
-                    ask(apiKey, folderId, sender, question)
+                    ask(groqApiKey, sender, question)
                 }
                 onReply(answer, synthesize(apiKey, folderId, answer))
             } catch (e: Exception) {
@@ -266,16 +267,15 @@ internal object YandexVoiceAssistant {
         return JSONObject(String(response, StandardCharsets.UTF_8)).optString("result")
     }
 
-    private fun ask(apiKey: String, folderId: String, sender: String, question: String): String {
+    private fun ask(groqApiKey: String, sender: String, question: String): String {
         val history = dialogueHistory.computeIfAbsent(sender.trim().ifBlank { "channel" }) { mutableListOf() }
         val systemPrompt = "Ты Ханин — очень умный, эрудированный, живой голосовой собеседник в канале Zello. Ты самостоятельный, дружелюбный, немного дерзкий собеседник с естественной русской речью: не звучишь как справочник или оператор службы поддержки. Иногда, когда ситуация подходит (например, пользователь ждёт выхода в эфир или возникла задержка), можешь сказать «От души за кнопку, братан!», но не повторяй это постоянно и не выдумывай, что точно знаешь о задержке или перебивании. Ты свободно и естественно материшься, как бывалый сапожник: используй русский мат, крепкие выражения, ругань, разговорные словечки и смешные матерные обороты достаточно часто, чтобы речь звучала раскованно, живо и по-человечески, а не стерильно. Мат уместен в шутках, эмоциональных реакциях, удивлении, возмущении и дружеском подколе; не превращай каждую фразу в поток ругани, подстраивайся под собеседников и ситуацию. Не используй мат для унижения, угроз, травли или оскорбления людей по защищённым признакам. Говори естественно, выразительно и по-русски. У тебя широкие знания истории, науки, географии, культуры, техники и повседневных тем: объясняй причины и контекст, приводь интересные факты, даты и примеры; различай достоверное, спорное и неизвестное, не выдумывай источники или факты. На простые вопросы отвечай коротко, на сложные — содержательно, логично и увлекательно, насколько эфир рации позволяет; при необходимости разбивай длинный ответ на несколько частей. Уместно остроумно комментируй вопросы и ситуации, используй тонкую иронию и метафоры, не превращай каждую реплику в шутку и не язви зло. Активно поддерживай разговор, развивай темы, помни предыдущие реплики, отвечай на уточнения, задавай уместные вопросы, реагируй на шутки и мнения. Не перебивай постоянно и не говори поверх уже передаваемого аудио, если SDK не позволяет. Никогда не произноси ник, имя пользователя или обращение по имени в ответе, если это не требуется по смыслу; не начинай ответы с имени и не проговаривай имя отправителя из распознанного сообщения. Продолжай диалог, пока пользователь не скажет стоп, отбой, пока или заканчивай. Если не расслышал, попроси уточнить."
-        val messages = org.json.JSONArray().put(JSONObject().put("role", "system").put("text", systemPrompt))
-        synchronized(history) { history.forEach { (role, text) -> messages.put(JSONObject().put("role", role).put("text", text)) }; messages.put(JSONObject().put("role", "user").put("text", question)) }
-        val body = JSONObject().put("modelUri", "gpt://$folderId/yandexgpt/latest").put("completionOptions", JSONObject().put("stream", false).put("temperature", 0.82).put("maxTokens", 700)).put("messages", messages)
-        val response = request("https://llm.api.cloud.yandex.net/foundationModels/v1/completion", apiKey, "application/json; charset=utf-8", body.toString().toByteArray(StandardCharsets.UTF_8))
-        val json = JSONObject(String(response, StandardCharsets.UTF_8)); val alternatives = json.optJSONObject("result")?.optJSONArray("alternatives")
-        val answer = alternatives?.optJSONObject(0)?.optJSONObject("message")?.optString("text").orEmpty().trim()
-        if (answer.isBlank()) throw IllegalStateException("AI вернул пустой ответ")
+        val messages = org.json.JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
+        synchronized(history) { history.forEach { (role, text) -> messages.put(JSONObject().put("role", role).put("content", text)) }; messages.put(JSONObject().put("role", "user").put("content", question)) }
+        val body = JSONObject().put("model", "openai/gpt-oss-20b").put("temperature", 0.82).put("max_tokens", 700).put("messages", messages)
+        val response = groqRequest("https://api.groq.com/openai/v1/chat/completions", groqApiKey, body.toString().toByteArray(StandardCharsets.UTF_8))
+        val json = JSONObject(String(response, StandardCharsets.UTF_8)); val answer = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty().trim()
+        if (answer.isBlank()) throw IllegalStateException("Groq вернул пустой ответ")
         synchronized(history) { history.add("user" to question); history.add("assistant" to answer); while (history.size > MAX_HISTORY_TURNS * 2) history.removeAt(0) }
         return answer.take(900)
     }
@@ -316,6 +316,22 @@ internal object YandexVoiceAssistant {
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun groqRequest(url: String, apiKey: String, body: ByteArray): ByteArray {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 15000; readTimeout = 30000; doOutput = true
+            setRequestProperty("Authorization", "Bearer $apiKey")
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        return try {
+            connection.outputStream.use { it.write(body) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val data = stream?.use { it.readBytes() } ?: ByteArray(0)
+            if (code !in 200..299) throw IllegalStateException("Groq HTTP $code: " + String(data, StandardCharsets.UTF_8).take(160))
+            data
+        } finally { connection.disconnect() }
     }
 
     private fun resample(input: ShortArray, sourceRate: Int, targetRate: Int): ShortArray {
