@@ -20,7 +20,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
-import org.json.JSONObject\nimport com.github.csukuangfj.piper.phonemize.piperPhonemizeInitialize\nimport com.github.csukuangfj.piper.phonemize.piperPhonemizeText
+import org.json.JSONObject
+import com.github.csukuangfj.piper.phonemize.piperPhonemizeInitialize
+import com.github.csukuangfj.piper.phonemize.piperPhonemizeText
 
 /**
  * Speech pipeline for Zello channel audio:
