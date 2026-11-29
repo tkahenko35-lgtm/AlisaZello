@@ -347,8 +347,6 @@ private fun AlisaApp() {
                             YandexVoiceAssistant.speakInChannel(session, replyAudio) { message ->
                                 reconnectHandler.post { assistantDiagnostic = message }
                             }
-                        } else if (replyAudio == null) {
-                            reconnectHandler.post { assistantDiagnostic = "Ответ не сформирован: проверь распознавание и Groq." }
                         }
                     }
                 }
