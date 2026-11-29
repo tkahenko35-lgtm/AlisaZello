@@ -49,6 +49,19 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Groq API key encrypted locally with Android Keystore. */
+private object GroqCredentialStore {
+    private const val PREFS = "alisa_groq_secure"; private const val KEY_ALIAS = "alisa_groq_key"
+    private fun key(): SecretKey {
+        val ks=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }; (ks.getKey(KEY_ALIAS,null) as? SecretKey)?.let{return it}
+        val gen=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore")
+        gen.init(KeyGenParameterSpec.Builder(KEY_ALIAS,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyGenParameterSpec.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(true).build()); return gen.generateKey()
+    }
+    fun save(context:android.content.Context,value:String){ val c=Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.ENCRYPT_MODE,key()); val b=c.doFinal(value.trim().toByteArray(StandardCharsets.UTF_8)); context.getSharedPreferences(PREFS,0).edit().putString("iv",Base64.encodeToString(c.iv,Base64.NO_WRAP)).putString("data",Base64.encodeToString(b,Base64.NO_WRAP)).apply() }
+    fun read(context:android.content.Context):String=runCatching{ val p=context.getSharedPreferences(PREFS,0); val iv=Base64.decode(p.getString("iv",null),Base64.NO_WRAP); val b=Base64.decode(p.getString("data",null),Base64.NO_WRAP); val c=Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,iv)); String(c.doFinal(b),StandardCharsets.UTF_8)}.getOrDefault("")
+    fun clear(context:android.content.Context){context.getSharedPreferences(PREFS,0).edit().clear().apply()}
+}
+
 /** Encrypts the developer token with a key held by Android Keystore. */
 private object SecureCredentialStore {
     private const val PREFS = "alisa_secure_credentials"
@@ -175,6 +188,8 @@ private fun AlisaApp() {
     var yandexApiKey by remember { mutableStateOf(YandexCredentialStore.read(context)?.first.orEmpty()) }
     var yandexFolderId by remember { mutableStateOf(YandexCredentialStore.read(context)?.second.orEmpty()) }
     var yandexSaved by remember { mutableStateOf(YandexCredentialStore.read(context) != null) }
+    var groqApiKey by remember { mutableStateOf(GroqCredentialStore.read(context)) }
+    var groqSaved by remember { mutableStateOf(groqApiKey.isNotBlank()) }
     var connectionStatus by remember { mutableStateOf("Не подключено") }
     var connectedChannel by remember { mutableStateOf<String?>(null) }
     var zelloSession by remember { mutableStateOf<Session?>(null) }
@@ -312,8 +327,9 @@ private fun AlisaApp() {
             override fun onIncomingVoiceWillStart(session: Session, streamInfo: IncomingVoiceStreamInfo): IncomingVoiceConfiguration? {
                 if (!assistantEnabled) return null
                 val yandex = YandexCredentialStore.read(context) ?: return null
+                val groq = GroqCredentialStore.read(context).takeIf { it.isNotBlank() } ?: return null
                 return YandexVoiceAssistant.incomingConfiguration { sender, audio, sampleRate ->
-                    YandexVoiceAssistant.processRequest(context, yandex.first, yandex.second, sender, audio, sampleRate) { _, replyAudio ->
+                    YandexVoiceAssistant.processRequest(context, yandex.first, yandex.second, groq, sender, audio, sampleRate) { _, replyAudio ->
                         if (replyAudio != null && assistantEnabled) {
                             YandexVoiceAssistant.speakInChannel(session, replyAudio)
                         }
@@ -414,6 +430,20 @@ private fun AlisaApp() {
                                 OutlinedButton(onClick = { SecureCredentialStore.clear(context); zelloUsername = ""; zelloPassword = ""; credentialsSaved = false; if (connectedChannel != null) disconnectZello() }) { Text("Очистить") }
                             }
                             Text("Логин и пароль шифруются на телефоне. Не присылай их в чат. После сохранения переподключи канал.", color = Color.LightGray, fontSize = 11.sp)
+                        }
+                    }
+                }
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Groq — нейросеть Ханина", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            Text(if (groqSaved) "Ключ Groq сохранён на телефоне." else "Вставь API-ключ Groq. Он хранится зашифрованным на устройстве.", color = Color.LightGray, fontSize = 12.sp)
+                            OutlinedTextField(value = groqApiKey, onValueChange = { groqApiKey = it; groqSaved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("Groq API key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { if (groqApiKey.isNotBlank()) runCatching { GroqCredentialStore.save(context, groqApiKey) }.onSuccess { groqSaved = true }.onFailure { groqSaved = false } }, modifier = Modifier.weight(1f), enabled = groqApiKey.isNotBlank()) { Text("Сохранить Groq") }
+                                OutlinedButton(onClick = { GroqCredentialStore.clear(context); groqApiKey = ""; groqSaved = false }) { Text("Очистить") }
+                            }
+                            Text("Ключ не отправляй в чат и не добавляй в GitHub. Ответы через Groq; распознавание и озвучивание пока требуют Яндекс.", color = Color.LightGray, fontSize = 11.sp)
                         }
                     }
                 }
