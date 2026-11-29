@@ -457,7 +457,7 @@ internal object YandexVoiceAssistant {
             .put("systemInstruction", JSONObject().put("parts", org.json.JSONArray().put(JSONObject().put("text", systemPrompt))))
             .put("contents", contents)
             .put("generationConfig", JSONObject().put("temperature", 0.85).put("maxOutputTokens", 700))
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + java.net.URLEncoder.encode(apiKey, "UTF-8")
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + java.net.URLEncoder.encode(apiKey, "UTF-8")
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"; connectTimeout = 15000; readTimeout = 30000; doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
