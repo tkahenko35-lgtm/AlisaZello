@@ -1,11 +1,8 @@
 package com.example.alisazello
 
 import android.content.Context
-import android.speech.tts.TextToSpeech
 import java.io.File
 import java.util.Locale
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import android.os.Handler
 import android.os.Looper
 import com.zello.channel.sdk.IncomingVoiceConfiguration
@@ -323,85 +320,21 @@ internal object YandexVoiceAssistant {
     }
 
     private fun synthesize(context: Context, text: String): ShortArray {
-        val latch = CountDownLatch(1)
-        val engineRef = java.util.concurrent.atomic.AtomicReference<TextToSpeech?>()
-        val errorMessage = java.util.concurrent.atomic.AtomicReference<String?>(null)
-        val file = File(context.cacheDir, "hanin_tts_${System.currentTimeMillis()}.wav")
-
-        try {
-            val tts = TextToSpeech(context.applicationContext) { status ->
-                if (status != TextToSpeech.SUCCESS) {
-                    errorMessage.set("Не запускается движок Android TTS в BlueStacks (код инициализации: $status). Проверь, что установлен и выбран движок синтеза речи.")
-                    latch.countDown()
-                    return@TextToSpeech
-                }
-
-                val engine = engineRef.get()
-                if (engine == null) {
-                    errorMessage.set("Android TTS запустился, но движок ещё не готов.")
-                    latch.countDown()
-                    return@TextToSpeech
-                }
-
-                try {
-                    val languageStatus = engine.setLanguage(Locale("ru", "RU"))
-                    when (languageStatus) {
-                        TextToSpeech.LANG_MISSING_DATA -> {
-                            errorMessage.set("В выбранном движке TTS отсутствуют голосовые данные русского языка. Установи русский голос именно для этого движка.")
-                            latch.countDown()
-                            return@TextToSpeech
-                        }
-                        TextToSpeech.LANG_NOT_SUPPORTED -> {
-                            errorMessage.set("Выбранный движок TTS не поддерживает русский язык. Выбери Google Speech Services или другой движок с русским голосом.")
-                            latch.countDown()
-                            return@TextToSpeech
-                        }
-                        else -> if (languageStatus < 0) {
-                            errorMessage.set("Движок TTS отклонил русский язык (код: $languageStatus).")
-                            latch.countDown()
-                            return@TextToSpeech
-                        }
-                    }
-
-                    engine.setSpeechRate(0.92f)
-                    engine.setPitch(0.82f)
-                    engine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
-                        override fun onStart(id: String) {}
-                        override fun onDone(id: String) { latch.countDown() }
-                        override fun onError(id: String) {
-                            errorMessage.set("Движок TTS не смог создать аудиофайл с русской речью.")
-                            latch.countDown()
-                        }
-                    })
-                    val result = engine.synthesizeToFile(text, android.os.Bundle(), file, "hanin_${System.currentTimeMillis()}")
-                    if (result != TextToSpeech.SUCCESS) {
-                        errorMessage.set("Движок TTS отказался синтезировать речь (код: $result).")
-                        latch.countDown()
-                    }
-                } catch (t: Throwable) {
-                    errorMessage.set("Ошибка движка TTS: ${t.message ?: t.javaClass.simpleName}")
-                    latch.countDown()
-                }
+        return synchronized(piperLock) {
+            val engine = piperEngine ?: run {
+                val vits = com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig(model = "tts/ru_RU-dmitri-medium.onnx", tokens = "tts/tokens.txt", dataDir = "tts/espeak-ng-data")
+                val config = com.k2fsa.sherpa.onnx.OfflineTtsConfig(model = com.k2fsa.sherpa.onnx.OfflineTtsModelConfig(vits = vits, numThreads = 2, provider = "cpu"), maxNumSentences = 1)
+                com.k2fsa.sherpa.onnx.OfflineTts(context.assets, config).also { piperEngine = it }
             }
-            engineRef.set(tts)
-
-            if (!latch.await(45, TimeUnit.SECONDS)) {
-                throw IllegalStateException("Движок TTS не завершил синтез за 45 секунд. Возможно, служба озвучивания зависла в BlueStacks.")
-            }
-            errorMessage.get()?.let { throw IllegalStateException(it) }
-
-            if (!file.exists() || file.length() < 44L) {
-                throw IllegalStateException("Движок TTS сообщил об успехе, но не создал WAV-файл с голосом.")
-            }
-            val wav = parsePcmWav(file.readBytes())
-            val output = resample(wav.samples, wav.sampleRate, TARGET_RATE)
-            if (output.isEmpty()) throw IllegalStateException("Движок TTS создал пустую аудиозапись.")
-            return output
-        } finally {
-            runCatching { engineRef.getAndSet(null)?.shutdown() }
-            runCatching { file.delete() }
+            val generated = engine.generate(text, sid = 0, speed = 0.94f)
+            if (generated.samples.isEmpty() || generated.sampleRate <= 0) throw IllegalStateException("Piper создал пустую аудиозапись")
+            val pcm = ShortArray(generated.samples.size) { i -> (generated.samples[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
+            resample(pcm, generated.sampleRate, TARGET_RATE)
         }
     }
+
+    private val piperLock = Any()
+    @Volatile private var piperEngine: com.k2fsa.sherpa.onnx.OfflineTts? = null
 
     private data class ParsedWav(val sampleRate:Int,val samples:ShortArray)
 
