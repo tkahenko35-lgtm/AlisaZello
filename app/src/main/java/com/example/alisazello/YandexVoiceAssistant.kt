@@ -310,27 +310,39 @@ internal object YandexVoiceAssistant {
         if(error!=null) throw IllegalStateException(error?.message ?: "TTS failed")
         try {
             val bytes=file.readBytes()
-            val dataOffset=findWavDataOffset(bytes)
-            val pcmBytes=bytes.copyOfRange(dataOffset,bytes.size)
-            val even=pcmBytes.size-pcmBytes.size%2
-            val raw=ShortArray(even/2)
-            ByteBuffer.wrap(pcmBytes,0,even).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(raw)
-            output=resample(raw,22050,TARGET_RATE)
+            val wav = parsePcmWav(bytes)
+            output=resample(wav.samples,wav.sampleRate,TARGET_RATE)
             // pitch processing avoided; pitch/rate settings are engine-specific
         } finally { file.delete() }
         return output
     }
 
-    private fun findWavDataOffset(bytes:ByteArray):Int {
-        if(bytes.size<44) throw IllegalStateException("TTS audio file too short")
-        var pos=12
+    private data class ParsedWav(val sampleRate:Int,val samples:ShortArray)
+
+    private fun parsePcmWav(bytes:ByteArray):ParsedWav {
+        if(bytes.size<12 || String(bytes,0,4,StandardCharsets.US_ASCII)!="RIFF" ||
+            String(bytes,8,4,StandardCharsets.US_ASCII)!="WAVE") throw IllegalStateException("Invalid WAV header")
+        var pos=12; var rate=0; var channels=0; var bits=0; var dataStart=-1; var dataSize=0
         while(pos+8<=bytes.size){
             val id=String(bytes,pos,4,StandardCharsets.US_ASCII)
             val size=ByteBuffer.wrap(bytes,pos+4,4).order(ByteOrder.LITTLE_ENDIAN).int
-            if(id=="data") return pos+8
-            pos+=8+size+(size and 1)
+            if(size<0 || pos+8L+size>bytes.size) throw IllegalStateException("Invalid WAV chunk size")
+            val chunk=pos+8
+            if(id=="fmt " && size>=16){
+                val fmt=ByteBuffer.wrap(bytes,chunk,size).order(ByteOrder.LITTLE_ENDIAN)
+                val format=fmt.short.toInt() and 0xffff
+                channels=fmt.short.toInt() and 0xffff
+                rate=fmt.int
+                fmt.int; fmt.short; bits=fmt.short.toInt() and 0xffff
+                if(format!=1) throw IllegalStateException("TTS WAV is not PCM")
+            } else if(id=="data"){dataStart=chunk;dataSize=size}
+            pos=chunk+size+(size and 1)
         }
-        throw IllegalStateException("WAV data chunk not found")
+        if(rate<=0 || channels!=1 || bits!=16 || dataStart<0) throw IllegalStateException("Unsupported TTS WAV format")
+        val usable=dataSize-dataSize%2
+        val samples=ShortArray(usable/2)
+        ByteBuffer.wrap(bytes,dataStart,usable).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+        return ParsedWav(rate,samples)
     }
 
     private fun pcmWav(samples:ShortArray,rate:Int):ByteArray {
