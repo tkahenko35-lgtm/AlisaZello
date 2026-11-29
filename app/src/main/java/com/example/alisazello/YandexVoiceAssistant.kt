@@ -102,7 +102,7 @@ internal object YandexVoiceAssistant {
                 }
                 if (question.isBlank()) {
                     val phrase = "Я здесь. Говори, не стесняйся."
-                    onReply(phrase, synthesize(apiKey, folderId, phrase))
+                    onReply(phrase, synthesize(context, phrase))
                     return@execute
                 }
                 val answer = if (isMusicCommand(question)) {
