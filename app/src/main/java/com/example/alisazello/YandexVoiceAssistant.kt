@@ -144,10 +144,11 @@ internal object YandexVoiceAssistant {
                 onDiagnostic("Речь синтезирована (${audio.size} аудиосэмплов)")
                 onReply(answer, audio)
             } catch (e: Exception) {
-                onDiagnostic("Ошибка обработки: ${safeError(e)}")
-                val errorPhrase = "Сбой обработки: ${safeError(e)}"
-                val errorAudio = runCatching { synthesize(context, errorPhrase) }.getOrNull()
-                onReply(errorPhrase, errorAudio)
+                // Do not run a failing TTS engine again to vocalize its own error: that can
+                // produce empty/corrupt audio and destabilize the Zello session.
+                val detail = safeError(e)
+                onDiagnostic("Обработка прервана: $detail. Эфир не закрываю; повтори обращение.")
+                onReply("Не получилось обработать запрос. Попробуй ещё раз.", null)
             }
         }
     }
