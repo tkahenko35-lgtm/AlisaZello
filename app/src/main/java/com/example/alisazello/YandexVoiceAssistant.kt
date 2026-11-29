@@ -372,7 +372,7 @@ internal object YandexVoiceAssistant {
                 throw IllegalStateException("Piper вернул 0 сэмплов (частота " + generated.sampleRate + " Гц)")
             }
             val pcm = ShortArray(generated.samples.size) { i -> (generated.samples[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
-            resample(pcm, (generated.sampleRate * 0.88f).toInt(), TARGET_RATE)
+            resample(pcm, (generated.sampleRate * 0.83f).toInt(), TARGET_RATE)
         }
     }
 
