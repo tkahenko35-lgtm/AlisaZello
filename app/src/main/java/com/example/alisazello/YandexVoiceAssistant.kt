@@ -18,7 +18,6 @@ import com.zello.channel.sdk.VoiceSink
 import com.zello.channel.sdk.VoiceSource
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
-import java.net.URLEncoder
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -368,44 +367,6 @@ internal object YandexVoiceAssistant {
         return answer.take(900)
     }
 
-    private fun synthesize(apiKey: String, folderId: String, text: String): ShortArray {
-        val form = "text=${enc(text)}&lang=ru-RU&voice=ermil&emotion=good&speed=1.08&folderId=${enc(folderId)}&format=lpcm&sampleRateHertz=16000"
-        val bytes = request(
-            "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize",
-            apiKey,
-            "application/x-www-form-urlencoded; charset=utf-8",
-            form.toByteArray(StandardCharsets.UTF_8)
-        )
-        val evenLength = bytes.size - (bytes.size % 2)
-        val samples = ShortArray(evenLength / 2)
-        ByteBuffer.wrap(bytes, 0, evenLength).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
-        return samples
-    }
-
-    private fun request(url: String, apiKey: String, contentType: String, body: ByteArray): ByteArray {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 15000
-            readTimeout = 30000
-            doOutput = true
-            setRequestProperty("Authorization", "Api-Key $apiKey")
-            setRequestProperty("Content-Type", contentType)
-        }
-        return try {
-            connection.outputStream.use { it.write(body) }
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val data = stream?.use { it.readBytes() } ?: ByteArray(0)
-            if (code !in 200..299) {
-                val detail = runCatching { JSONObject(String(data, StandardCharsets.UTF_8)).optString("message") }.getOrNull()
-                throw IllegalStateException("HTTP $code ${detail?.take(180).orEmpty()}")
-            }
-            data
-        } finally {
-            connection.disconnect()
-        }
-    }
-
     private fun groqRequest(url: String, apiKey: String, body: ByteArray): ByteArray {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"; connectTimeout = 15000; readTimeout = 30000; doOutput = true
@@ -437,7 +398,6 @@ internal object YandexVoiceAssistant {
     private fun isMusicCommand(text: String): Boolean =
         Regex("(?i)(включи|поставь|запусти|сыграй|воспроизведи|найди и включи|найди\\s+.{2,}|следующ|предыдущ|дальше|назад|пауза|останови|стоп музы|выключи музы|продолжи|возобнови|играй дальше|громче|тише|музык|ютуб|youtube|яндекс музы|радио|из файла|mp3)").containsMatchIn(text)
 
-    private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     private fun safeError(error: Exception): String =
         (error.message ?: error.javaClass.simpleName).replace(Regex("(Api-Key\\s+)\\S+"), "$1***").take(180)
