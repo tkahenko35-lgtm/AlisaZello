@@ -346,13 +346,13 @@ internal object YandexVoiceAssistant {
             }
             val generated = engine.generateWithConfig(
                 text = "",
-                config = com.k2fsa.sherpa.onnx.GenerationConfig(sid = 0, speed = 0.94f, phonemeCodepoints = phonemeCodepoints)
+                config = com.k2fsa.sherpa.onnx.GenerationConfig(sid = 0, speed = 0.82f, phonemeCodepoints = phonemeCodepoints)
             )
             if (generated.samples.isEmpty() || generated.sampleRate <= 0) {
                 throw IllegalStateException("Piper вернул 0 сэмплов (частота " + generated.sampleRate + " Гц)")
             }
             val pcm = ShortArray(generated.samples.size) { i -> (generated.samples[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
-            resample(pcm, generated.sampleRate, TARGET_RATE)
+            resample(pcm, (generated.sampleRate * 0.90f).toInt(), TARGET_RATE)
         }
     }
 
