@@ -131,8 +131,8 @@ internal object YandexVoiceAssistant {
     }
 
     /** Replies are serialized. Failed/blocked streams are forcibly released so one item cannot wedge the queue. */
-    private const val RETRY_INTERVAL_MS = 250L
-    private const val MAX_AIRTIME_RETRIES = 150 // retry for up to about five minutes
+    private const val RETRY_INTERVAL_MS = 3_000L
+    private const val MAX_AIRTIME_RETRIES = 100 // retry every 3 seconds for up to about five minutes
     private val queueLock = Any()
     @Volatile private var activeSession: Session? = null
     @Volatile private var activeStream: OutgoingVoiceStream? = null
