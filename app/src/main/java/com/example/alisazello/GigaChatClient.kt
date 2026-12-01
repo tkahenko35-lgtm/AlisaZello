@@ -1,5 +1,6 @@
 package com.example.alisazello
 
+import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -8,6 +9,12 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.security.KeyStore
+import java.security.cert.CertificateFactory
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManagerFactory
 
 /**
  * GigaChat REST client. Authorization key is supplied by the encrypted credential
@@ -28,13 +35,34 @@ internal object GigaChatClient {
             .joinToString("") { "%02x".format(it) }
     private val histories = ConcurrentHashMap<String, MutableList<Pair<String, String>>>()
 
+    /**
+     * Trust the official Ministry of Digital Development root CA bundled by the APK build.
+     * Certificate-chain validation remains enabled; this does not use a trust-all manager.
+     */
+    private fun trustedSocketFactory(context: Context): SSLSocketFactory = runCatching {
+        val certificate = context.assets.open("russian_trusted_root_ca_pem.crt").use {
+            CertificateFactory.getInstance("X.509").generateCertificate(it)
+        }
+        val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null)
+            setCertificateEntry("ministry-of-digital-development-root", certificate)
+        }
+        val trustManagers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
+            init(store)
+        }
+        SSLContext.getInstance("TLS").apply { init(null, trustManagers.trustManagers, null) }.socketFactory
+    }.getOrElse {
+        // Local/debug builds without the CI-provided certificate still use Android's normal trust store.
+        SSLContext.getDefault().socketFactory
+    }
+
     @Synchronized
-    private fun accessToken(authorizationKey: String): String {
+    private fun accessToken(context: Context, authorizationKey: String): String {
         val now = System.currentTimeMillis()
         val keyFingerprint = fingerprint(authorizationKey.trim())
         cachedToken?.takeIf { it.keyFingerprint == keyFingerprint && it.expiresAtMs > now + 60_000L }?.let { return it.value }
 
-        val connection = (URL(OAUTH_URL).openConnection() as HttpURLConnection).apply {
+        val connection = (URL(OAUTH_URL).openConnection() as HttpsURLConnection).apply {\n            sslSocketFactory = trustedSocketFactory(context)
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 25_000
@@ -65,7 +93,7 @@ internal object GigaChatClient {
         return token
     }
 
-    fun ask(authorizationKey: String, sender: String, question: String): String {
+    fun ask(context: Context, authorizationKey: String, sender: String, question: String): String {
         require(authorizationKey.isNotBlank()) { "Не сохранён ключ авторизации GigaChat" }
         require(question.isNotBlank()) { "Пустой запрос" }
         val history = histories.computeIfAbsent(sender.trim().ifBlank { "manual" }) { mutableListOf() }
@@ -84,13 +112,13 @@ internal object GigaChatClient {
             .put("messages", messages)
 
         var responseBytes: ByteArray
-        var token = accessToken(authorizationKey)
+        var token = accessToken(context, authorizationKey)
         try {
-            responseBytes = chatRequest(token, body)
+            responseBytes = chatRequest(context, token, body)
         } catch (e: GigaChatHttpException) {
             if (e.code != 401) throw e
             synchronized(this) { cachedToken = null }
-            token = accessToken(authorizationKey)
+            token = accessToken(context, authorizationKey)
             responseBytes = chatRequest(token, body)
         }
         val json = JSONObject(String(responseBytes, StandardCharsets.UTF_8))
@@ -106,8 +134,9 @@ internal object GigaChatClient {
         return answer.take(900)
     }
 
-    private fun chatRequest(token: String, body: JSONObject): ByteArray {
-        val connection = (URL(CHAT_URL).openConnection() as HttpURLConnection).apply {
+    private fun chatRequest(context: Context, token: String, body: JSONObject): ByteArray {
+        val connection = (URL(CHAT_URL).openConnection() as HttpsURLConnection).apply {
+            sslSocketFactory = trustedSocketFactory(context)
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 45_000
