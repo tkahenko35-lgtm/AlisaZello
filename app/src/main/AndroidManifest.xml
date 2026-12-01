@@ -12,7 +12,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="Alisa Radio"
+        android:label="Ханин"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <service android:name=".YandexMusicAccessibilityService" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
