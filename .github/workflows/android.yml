@@ -1,5 +1,6 @@
 name: Build Alisa Radio APK
 
+# APK build requested by user, triggered by a branch commit.
 on:
   push:
     branches: [main, hanin-groq-free-api, hanin-gigachat-push-to-talk]
@@ -36,7 +37,6 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p app/src/main/assets/tts app/src/main/jniLibs/x86_64 app/src/main/jniLibs/arm64-v8a
-          # Download the official CA over verified HTTPS; app TLS validation remains enabled.
           curl --fail --location --retry 3 -o app/src/main/assets/russian_trusted_root_ca_pem.crt https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt
           curl -L --retry 3 -o sherpa-android.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-android.tar.bz2
           mkdir -p sherpa-native
