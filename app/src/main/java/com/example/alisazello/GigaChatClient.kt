@@ -15,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal object GigaChatClient {
     private const val OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
-    private const val CHAT_URL = "https://gigachat.devices.sberbank.ru/api/v1/chat/completions"
+    private const val CHAT_URL = "https://api.giga.chat/v1/chat/completions"
     private const val MODEL = "GigaChat"
     private const val MAX_HISTORY_MESSAGES = 20
 
