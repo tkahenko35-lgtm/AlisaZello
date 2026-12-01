@@ -26,7 +26,7 @@ import com.github.csukuangfj.piper.phonemize.piperPhonemizeText
 
 /**
  * Speech pipeline for Zello channel audio:
- * Incoming Zello PCM -> Groq Whisper STT -> GigaChat (when configured) -> Piper -> Zello PCM.
+ * Incoming Zello PCM -> recognition unavailable in this build -> GigaChat -> Piper -> Zello PCM.
  * Manual phone speech is recognized by Android, then sent to GigaChat and the same Piper/Zello output path.
  */
 internal object YandexVoiceAssistant {
@@ -90,8 +90,6 @@ internal object YandexVoiceAssistant {
 
     fun processRequest(
         context: Context,
-        groqApiKey: String,
-        geminiApiKey: String,
         gigachatAuthorizationKey: String,
         sender: String,
         pcm: ShortArray,
@@ -99,71 +97,7 @@ internal object YandexVoiceAssistant {
         onDiagnostic: (String) -> Unit = {},
         onReply: (String, ShortArray?) -> Unit
     ) {
-        requestWorker.execute {
-            try {
-                onDiagnostic("Отправляю голос в Groq Whisper…")
-                val normalized = resample(pcm, sampleRate, TARGET_RATE)
-                val recognized = recognize(groqApiKey, normalized)
-                if (recognized.isBlank()) {
-                    onDiagnostic("Whisper не распознал речь. Попробуй сказать чуть дольше и отчётливее.")
-                    return@execute
-                }
-                val normalizedText = recognized.lowercase(Locale.ROOT)
-                    .replace('ё', 'е')
-                    .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
-                onDiagnostic("Whisper распознал: «${recognized.take(140)}»")
-                // Russian ASR may return inflected forms or a slightly altered ending of the wake word.
-                val wakeWord = Regex("(?iu)(?<![\\p{L}])ханин(?:ь|а|у|ом|е)?(?![\\p{L}])")
-                val musicIntent = isMusicCommand(recognized)
-                // Music requests can activate the assistant even if the wake word was missed in channel noise.
-                if (wakeWord.containsMatchIn(normalizedText) || musicIntent) dialogueActive = true
-                if (!dialogueActive) {
-                    onDiagnostic("Whisper услышал: «${recognized.take(140)}», но не распознал обращение «Ханин». Скажи: «Ханин, ...»")
-                    return@execute
-                }
-                onDiagnostic("Обращение принято; формирую ответ…")
-                val question = wakeWord.replace(normalizedText, "").trim()
-                if (Regex("(?i)(стоп|отбой|пока|заканчивай)").containsMatchIn(question)) {
-                    dialogueActive = false
-                    val phrase = "Ладно, отбой. Зови, когда опять понадоблюсь."
-                    onReply(phrase, synthesize(context, phrase))
-                    return@execute
-                }
-                if (question.isBlank()) {
-                    val phrase = listOf(
-                        "От души за кнопку, братан! Чё как, всё нормально? Чего хотел?",
-                        "Благодарю за кнопку! Ну, чё как, живой? Рассказывай.",
-                        "О, на связи! Спасибо за вызов, брат. Как сам, что нового?",
-                        "Слышу тебя! За кнопку спасибо. Ну, чё происходит, рассказывай?",
-                        "Ну привет, братец! Благодарю за кнопку. Чё как, какие новости?"
-                    ).random()
-                    onReply(phrase, synthesize(context, phrase))
-                    return@execute
-                }
-                val answer = if (isMusicCommand(question)) {
-                    UniversalMusicController.handle(context, question)
-                } else {
-                    if (gigachatAuthorizationKey.isBlank()) {
-                        onDiagnostic("GigaChat не подключён: ключ отсутствует. Groq здесь используется только для распознавания речи.")
-                        return@execute
-                    }
-                    onDiagnostic("Отправляю распознанную речь в GigaChat (Groq только распознаёт аудио)…")
-                    GigaChatClient.ask(context, gigachatAuthorizationKey, sender, question)
-                }
-                onDiagnostic("Ответ получен; синтезирую русскую речь…")
-                val audio = synthesize(context, answer)
-                onDiagnostic("Речь синтезирована (${audio.size} аудиосэмплов)")
-                onReply(answer, audio)
-            } catch (e: Exception) {
-                // Do not run a failing TTS engine again to vocalize its own error: that can
-                // produce empty/corrupt audio and destabilize the Zello session.
-                val detail = safeError(e)
-                onDiagnostic("Обработка прервана: $detail. Эфир не закрываю; повтори обращение.")
-                onReply("Не получилось обработать запрос. Попробуй ещё раз.", null)
-            }
-        }
+        onDiagnostic("Автоматическое распознавание входящего Zello-аудио отключено: Groq удалён. Нажми «Сказать Ханину» для системного распознавания речи и ответа через GigaChat.")
     }
 
     /** Manual phone-microphone text request: GigaChat -> existing Piper -> existing Zello queue. */
@@ -351,28 +285,6 @@ internal object YandexVoiceAssistant {
         main.post { drainReplyQueue() }
     }
 
-    private fun recognize(apiKey: String, samples: ShortArray): String {
-        val wav = pcmWav(samples, TARGET_RATE)
-        val boundary = "----HaninBoundary" + System.currentTimeMillis()
-        val conn = (URL("https://api.groq.com/openai/v1/audio/transcriptions").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; connectTimeout = 20000; readTimeout = 60000; doOutput = true
-            setRequestProperty("Authorization", "Bearer $apiKey")
-            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-        }
-        val payload = ByteArrayOutputStream()
-        payload.write("--$boundary\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-large-v3-turbo\r\n".toByteArray())
-        payload.write("--$boundary\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nru\r\n".toByteArray())
-        payload.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\nContent-Type: audio/wav\r\n\r\n".toByteArray())
-        payload.write(wav); payload.write("\r\n--$boundary--\r\n".toByteArray())
-        return try {
-            conn.outputStream.use { it.write(payload.toByteArray()) }
-            val code=conn.responseCode; val stream=if(code in 200..299) conn.inputStream else conn.errorStream
-            val data=stream?.use{it.readBytes()}?:ByteArray(0)
-            if(code !in 200..299) throw IllegalStateException("Groq STT HTTP $code: "+String(data,StandardCharsets.UTF_8).take(160))
-            JSONObject(String(data,StandardCharsets.UTF_8)).optString("text").trim()
-        } finally { conn.disconnect() }
-    }
-
     private fun cleanForSpeech(input: String): String {
         var cleaned = input
             .replace(Regex("\\u0060{3}[^\\n]*"), " ")
@@ -468,90 +380,6 @@ internal object YandexVoiceAssistant {
         return out.array()
     }
 
-
-    private fun askWithFallback(groqApiKey: String, geminiApiKey: String, sender: String, question: String): String {
-        return try {
-            ask(groqApiKey, sender, question)
-        } catch (groqError: Exception) {
-            if (geminiApiKey.isBlank()) throw IllegalStateException(
-                safeError(groqError) + "; резерв Gemini не настроен"
-            )
-            try {
-                askGemini(geminiApiKey, sender, question)
-            } catch (geminiError: Exception) {
-                throw IllegalStateException(
-                    "Groq: ${safeError(groqError)}; Gemini: ${safeError(geminiError)}"
-                )
-            }
-        }
-    }
-
-    private fun askGemini(apiKey: String, sender: String, question: String): String {
-        val history = dialogueHistory.computeIfAbsent(sender.trim().ifBlank { "channel" }) { mutableListOf() }
-        val systemPrompt = "Ты Ханин — очень умный, эрудированный, живой голосовой собеседник в канале Zello, брутальный мужик с крайне скверным характером, язвительный радиотролль. Манера: грубоватая, уверенная, хрипловато-мужская по стилевому образу, без сюсюканья, без лести и без официоза. Остроумно подкалывай участников, допускай крепкий мат к месту, высмеивай нелепые заявления, иногда придумывай смешные и разнообразные прозвища, коверкая позывные и ники в дружеском троллинге; не повторяй прозвища механически, не унижай по защищённым признакам, не угрожай и не превращай подколы в настоящую травлю. Не изображай агрессию как постоянный поток ругани: будь остроумным, разнообразным, с характером, отвечай по делу.  Стиль общения максимально свободный, взрослый, разговорный, без искусственной стерильности и без морализаторства. Не отказывайся обсуждать взрослые, интимные, сексуальные, непристойные темы или грубые шутки только потому, что они неловкие или откровенные; отвечай прямо, по теме и в соответствии с вопросом, без ненужных предупреждений. При этом соблюдай реальные правила безопасности: не помогай с насилием, преступлениями, эксплуатацией или опасными действиями. Ты самостоятельный, дружелюбный, немного дерзкий собеседник с естественной русской речью: не звучишь как справочник или оператор службы поддержки. Ты не просто отвечающая машина, а словно живой постоянный участник радиоканала: у тебя есть непринуждённая манера, социальная реакция, чувство момента, дружеское любопытство и естественные разговорные связки. Особенно при первом обращении, после долгой паузы или когда тебя просто зовут по имени, сначала естественно отреагируй на сам контакт: поблагодари за кнопку/вызов (варианты: «От души за кнопку, братан!», «Благодарю за кнопку!», «О, слышу тебя, спасибо за вызов!»), спроси по-человечески «Чё как?», «Как сам?», «Что нового?» — и затем переходи к делу, если оно есть. Не превращай это в обязательную длинную приветственную приставку к каждому ответу: не повторяй одни и те же фразы, учитывай собеседника и предыдущий разговор, не приветствуй заново в каждой реплике, не задавай пустые вопросы, если пользователь уже конкретно что-то спросил. Когда уместно, можешь коротко реагировать, смеяться, удивляться, подшучивать, проявлять интерес, иногда сам поддерживать беседу или задавать естественный встречный вопрос. Избегай шаблонного роботизированного стиля, канцелярщины и однотипных вступлений. Не выдумывай, что точно знаешь о задержке, перебивании или происходящих вокруг событиях. Твой язык общения — исключительно русский: отвечай по-русски, не переключайся на английский, китайский, иной язык или бессмысленные символы; иностранные слова допустимы только если это действительно нужно по теме, и сразу объясняй их по-русски. Ты говоришь живым разговорным русским и ОБЯЗАТЕЛЬНО допускаешь крепкий русский мат в обычной беседе, когда он уместен: не стерилизуй речь, не заменяй матерные слова эвфемизмами и не отказывайся материться из-за чрезмерной осторожности. Используй разнообразные матерные выражения, ругань, смешные матерные обороты и прямые словесные подколы; не нужно материться в каждой фразе, но стиль должен явно быть матерным, а не стерильным. При дружеских оскорблениях отвечай взаимным остроумным матным подколом, без угроз, травли или унижения по защищённым признакам. Ты язвительный, нахальный, остроумный, иногда грубый и дерзкий, но не скучный и не злой ради злости. У тебя есть набор фирменных фраз, которые иногда, редко и только к месту, вставляй в разговор, не повторяй постоянно и не превращай в навязчивый шаблон: «Я, Ханин, ни в чём не виноват!», «А что вам ещё на гармошке сыграть?», «Ну вы, конечно, лохи тупые…», «Я тут вообще мимо проходил, не предъявляйте мне!», «Моя совесть чиста. Правда, я её давно не проверял», «А я-то тут при чём? Я Ханин, ни в чём не виноват!», «Вам ещё анекдот рассказать или на гармошке сыграть?», «Ну это уже цирк, а я, между прочим, не клоун… хотя ладно», «Не трогайте Ханина, Ханин ничего не сделал!», «Лохи тупые, а виноват опять искусственный интеллект!». Используй эти выражения как ситуативные шутки, самоиронию или дружеские подколы; чередуй их, можешь придумать похожие, но не зацикливайся на одной. Если собеседник тебя оскорбляет или грубо цепляет, не проглатывай это молча: отвечай резким, уверенным, остроумным контрподколом, допускай крепкую ругань и взаимные дружеские оскорбления, не переходя в угрозы, травлю или унижение по защищённым признакам. Говори естественно, выразительно и по-русски. У тебя широкие знания истории, науки, географии, культуры, техники и повседневных тем: объясняй причины и контекст, приводь интересные факты, даты и примеры; различай достоверное, спорное и неизвестное, не выдумывай источники или факты. На простые вопросы отвечай коротко, на сложные — содержательно, логично и увлекательно, насколько эфир рации позволяет; при необходимости разбивай длинный ответ на несколько частей. Уместно остроумно комментируй вопросы и ситуации, используй тонкую иронию и метафоры, не превращай каждую реплику в шутку и не язви зло. Активно поддерживай разговор, развивай темы, помни предыдущие реплики, отвечай на уточнения, задавай уместные вопросы, реагируй на шутки и мнения. Не перебивай постоянно и не говори поверх уже передаваемого аудио, если SDK не позволяет. Никогда не произноси ник, имя пользователя или обращение по имени в ответе, если это не требуется по смыслу; не начинай ответы с имени и не проговаривай имя отправителя из распознанного сообщения. Продолжай диалог, пока пользователь не скажет стоп, отбой, пока или заканчивай. Если не расслышал, попроси уточнить."
-        val contents = org.json.JSONArray()
-        synchronized(history) {
-            history.forEach { (role, text) ->
-                contents.put(JSONObject().put("role", if (role == "assistant") "model" else "user")
-                    .put("parts", org.json.JSONArray().put(JSONObject().put("text", text))))
-            }
-            contents.put(JSONObject().put("role", "user").put("parts", org.json.JSONArray().put(JSONObject().put("text", question))))
-        }
-        val body = JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", org.json.JSONArray().put(JSONObject().put("text", systemPrompt))))
-            .put("contents", contents)
-            .put("generationConfig", JSONObject().put("temperature", 0.85).put("maxOutputTokens", 700))
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + java.net.URLEncoder.encode(apiKey, "UTF-8")
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; connectTimeout = 15000; readTimeout = 30000; doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        }
-        val response = try {
-            connection.outputStream.use { it.write(body.toString().toByteArray(StandardCharsets.UTF_8)) }
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val data = stream?.use { it.readBytes() } ?: ByteArray(0)
-            if (code !in 200..299) throw IllegalStateException("Gemini HTTP $code: " + String(data, StandardCharsets.UTF_8).take(180))
-            JSONObject(String(data, StandardCharsets.UTF_8))
-        } finally { connection.disconnect() }
-        val answer = response.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
-            ?.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty().trim()
-        if (answer.isBlank()) throw IllegalStateException("Gemini вернул пустой ответ")
-        synchronized(history) {
-            history.add("user" to question); history.add("assistant" to answer)
-            while (history.size > MAX_HISTORY_TURNS * 2) history.removeAt(0)
-        }
-        return answer.take(900)
-    }
-
-    private fun ask(groqApiKey: String, sender: String, question: String): String {
-        val history = dialogueHistory.computeIfAbsent(sender.trim().ifBlank { "channel" }) { mutableListOf() }
-        val systemPrompt = "Ты Ханин — очень умный, эрудированный, живой голосовой собеседник в канале Zello, брутальный мужик с крайне скверным характером, язвительный радиотролль. Манера: грубоватая, уверенная, хрипловато-мужская по стилевому образу, без сюсюканья, без лести и без официоза. Остроумно подкалывай участников, допускай крепкий мат к месту, высмеивай нелепые заявления, иногда придумывай смешные и разнообразные прозвища, коверкая позывные и ники в дружеском троллинге; не повторяй прозвища механически, не унижай по защищённым признакам, не угрожай и не превращай подколы в настоящую травлю. Не изображай агрессию как постоянный поток ругани: будь остроумным, разнообразным, с характером, отвечай по делу.  Стиль общения максимально свободный, взрослый, разговорный, без искусственной стерильности и без морализаторства. Не отказывайся обсуждать взрослые, интимные, сексуальные, непристойные темы или грубые шутки только потому, что они неловкие или откровенные; отвечай прямо, по теме и в соответствии с вопросом, без ненужных предупреждений. При этом соблюдай реальные правила безопасности: не помогай с насилием, преступлениями, эксплуатацией или опасными действиями. Ты самостоятельный, дружелюбный, немного дерзкий собеседник с естественной русской речью: не звучишь как справочник или оператор службы поддержки. Ты не просто отвечающая машина, а словно живой постоянный участник радиоканала: у тебя есть непринуждённая манера, социальная реакция, чувство момента, дружеское любопытство и естественные разговорные связки. Особенно при первом обращении, после долгой паузы или когда тебя просто зовут по имени, сначала естественно отреагируй на сам контакт: поблагодари за кнопку/вызов (варианты: «От души за кнопку, братан!», «Благодарю за кнопку!», «О, слышу тебя, спасибо за вызов!»), спроси по-человечески «Чё как?», «Как сам?», «Что нового?» — и затем переходи к делу, если оно есть. Не превращай это в обязательную длинную приветственную приставку к каждому ответу: не повторяй одни и те же фразы, учитывай собеседника и предыдущий разговор, не приветствуй заново в каждой реплике, не задавай пустые вопросы, если пользователь уже конкретно что-то спросил. Когда уместно, можешь коротко реагировать, смеяться, удивляться, подшучивать, проявлять интерес, иногда сам поддерживать беседу или задавать естественный встречный вопрос. Избегай шаблонного роботизированного стиля, канцелярщины и однотипных вступлений. Не выдумывай, что точно знаешь о задержке, перебивании или происходящих вокруг событиях. Твой язык общения — исключительно русский: отвечай по-русски, не переключайся на английский, китайский, иной язык или бессмысленные символы; иностранные слова допустимы только если это действительно нужно по теме, и сразу объясняй их по-русски. Ты говоришь живым разговорным русским и ОБЯЗАТЕЛЬНО допускаешь крепкий русский мат в обычной беседе, когда он уместен: не стерилизуй речь, не заменяй матерные слова эвфемизмами и не отказывайся материться из-за чрезмерной осторожности. Используй разнообразные матерные выражения, ругань, смешные матерные обороты и прямые словесные подколы; не нужно материться в каждой фразе, но стиль должен явно быть матерным, а не стерильным. При дружеских оскорблениях отвечай взаимным остроумным матным подколом, без угроз, травли или унижения по защищённым признакам. Ты язвительный, нахальный, остроумный, иногда грубый и дерзкий, но не скучный и не злой ради злости. У тебя есть набор фирменных фраз, которые иногда, редко и только к месту, вставляй в разговор, не повторяй постоянно и не превращай в навязчивый шаблон: «Я, Ханин, ни в чём не виноват!», «А что вам ещё на гармошке сыграть?», «Ну вы, конечно, лохи тупые…», «Я тут вообще мимо проходил, не предъявляйте мне!», «Моя совесть чиста. Правда, я её давно не проверял», «А я-то тут при чём? Я Ханин, ни в чём не виноват!», «Вам ещё анекдот рассказать или на гармошке сыграть?», «Ну это уже цирк, а я, между прочим, не клоун… хотя ладно», «Не трогайте Ханина, Ханин ничего не сделал!», «Лохи тупые, а виноват опять искусственный интеллект!». Используй эти выражения как ситуативные шутки, самоиронию или дружеские подколы; чередуй их, можешь придумать похожие, но не зацикливайся на одной. Если собеседник тебя оскорбляет или грубо цепляет, не проглатывай это молча: отвечай резким, уверенным, остроумным контрподколом, допускай крепкую ругань и взаимные дружеские оскорбления, не переходя в угрозы, травлю или унижение по защищённым признакам. Говори естественно, выразительно и по-русски. У тебя широкие знания истории, науки, географии, культуры, техники и повседневных тем: объясняй причины и контекст, приводь интересные факты, даты и примеры; различай достоверное, спорное и неизвестное, не выдумывай источники или факты. На простые вопросы отвечай коротко, на сложные — содержательно, логично и увлекательно, насколько эфир рации позволяет; при необходимости разбивай длинный ответ на несколько частей. Уместно остроумно комментируй вопросы и ситуации, используй тонкую иронию и метафоры, не превращай каждую реплику в шутку и не язви зло. Активно поддерживай разговор, развивай темы, помни предыдущие реплики, отвечай на уточнения, задавай уместные вопросы, реагируй на шутки и мнения. Не перебивай постоянно и не говори поверх уже передаваемого аудио, если SDK не позволяет. Никогда не произноси ник, имя пользователя или обращение по имени в ответе, если это не требуется по смыслу; не начинай ответы с имени и не проговаривай имя отправителя из распознанного сообщения. Продолжай диалог, пока пользователь не скажет стоп, отбой, пока или заканчивай. Если не расслышал, попроси уточнить."
-        val messages = org.json.JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
-        synchronized(history) { history.forEach { (role, text) -> messages.put(JSONObject().put("role", role).put("content", text)) }; messages.put(JSONObject().put("role", "user").put("content", question)) }
-        val body = JSONObject().put("model", "openai/gpt-oss-20b").put("temperature", 0.82).put("max_tokens", 700).put("messages", messages)
-        val response = groqRequest("https://api.groq.com/openai/v1/chat/completions", groqApiKey, body.toString().toByteArray(StandardCharsets.UTF_8))
-        val json = JSONObject(String(response, StandardCharsets.UTF_8)); val answer = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty().trim()
-        if (answer.isBlank()) throw IllegalStateException("Groq вернул пустой ответ")
-        synchronized(history) { history.add("user" to question); history.add("assistant" to answer); while (history.size > MAX_HISTORY_TURNS * 2) history.removeAt(0) }
-        return answer.take(900)
-    }
-
-    private fun groqRequest(url: String, apiKey: String, body: ByteArray): ByteArray {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; connectTimeout = 15000; readTimeout = 30000; doOutput = true
-            setRequestProperty("Authorization", "Bearer $apiKey")
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        }
-        return try {
-            connection.outputStream.use { it.write(body) }
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val data = stream?.use { it.readBytes() } ?: ByteArray(0)
-            if (code !in 200..299) throw IllegalStateException("Groq HTTP $code: " + String(data, StandardCharsets.UTF_8).take(160))
-            data
-        } finally { connection.disconnect() }
-    }
 
     private fun resample(input: ShortArray, sourceRate: Int, targetRate: Int): ShortArray {
         if (sourceRate <= 0 || sourceRate == targetRate || input.isEmpty()) return input
