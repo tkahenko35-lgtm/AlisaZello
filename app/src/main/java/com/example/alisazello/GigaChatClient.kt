@@ -19,14 +19,20 @@ internal object GigaChatClient {
     private const val MODEL = "GigaChat"
     private const val MAX_HISTORY_MESSAGES = 20
 
-    private data class Token(val value: String, val expiresAtMs: Long)
+    private data class Token(val value: String, val expiresAtMs: Long, val keyFingerprint: String)
     @Volatile private var cachedToken: Token? = null
+
+    private fun fingerprint(value: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(StandardCharsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
     private val histories = ConcurrentHashMap<String, MutableList<Pair<String, String>>>()
 
     @Synchronized
     private fun accessToken(authorizationKey: String): String {
         val now = System.currentTimeMillis()
-        cachedToken?.takeIf { it.expiresAtMs > now + 60_000L }?.let { return it.value }
+        val keyFingerprint = fingerprint(authorizationKey.trim())
+        cachedToken?.takeIf { it.keyFingerprint == keyFingerprint && it.expiresAtMs > now + 60_000L }?.let { return it.value }
 
         val connection = (URL(OAUTH_URL).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -54,7 +60,7 @@ internal object GigaChatClient {
             rawExpiry > 10_000_000_000L -> rawExpiry
             else -> rawExpiry * 1000L
         }
-        cachedToken = Token(token, expiryMs)
+        cachedToken = Token(token, expiryMs, keyFingerprint)
         return token
     }
 
