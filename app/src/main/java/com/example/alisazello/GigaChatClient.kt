@@ -43,6 +43,7 @@ internal object GigaChatClient {
             setRequestProperty("RqUID", UUID.randomUUID().toString())
             setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "HaninAndroid/0.4")
         }
         val payload = "scope=" + URLEncoder.encode("GIGACHAT_API_PERS", "UTF-8")
         val response = try {
