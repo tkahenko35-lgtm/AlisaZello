@@ -3,8 +3,6 @@ name: Build Alisa Radio APK
 on:
   push:
     branches: [main, hanin-groq-free-api, hanin-gigachat-push-to-talk]
-  pull_request:
-    branches: [hanin-groq-free-api]
   workflow_dispatch:
 
 jobs:
