@@ -107,15 +107,16 @@ internal object YandexVoiceAssistant {
                 val text = recognizeOffline(context, pcm, sampleRate)
                 if (text.isBlank()) { onDiagnostic("Vosk не распознал речь."); return@execute }
                 onDiagnostic("Распознано: «" + text.take(120) + "»")
-                val cleaned = text.lowercase(Locale.ROOT).replace('ё','е')
-                    .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ").replace(Regex("\\s+"), " ").trim()
-                val wake = Regex("(?iu)(?<![\\p{L}])ханин(?:ь|а|у|ом|е)?(?![\\p{L}])")
-                if (!wake.containsMatchIn(cleaned) && !isMusicCommand(cleaned)) {
-                    onDiagnostic("Фраза распознана, но обращения к Ханину нет.")
+                val cleaned = normalizeSpeechText(text)
+                val wakeMatch = findWakeWord(cleaned)
+                if (wakeMatch == null && !isMusicCommand(cleaned)) {
+                    onDiagnostic("Речь распознана, но имя Ханина не найдено. Распознано: «${text.take(100)}»")
                     return@execute
                 }
                 dialogueActive = true
-                val question = wake.replace(cleaned, "").trim()
+                val question = if (wakeMatch != null) {
+                    cleaned.replaceRange(wakeMatch.first, wakeMatch.last + 1, " ").replace(Regex("\\s+"), " ").trim()
+                } else cleaned
                 if (Regex("(?i)(стоп|отбой|пока|заканчивай)").containsMatchIn(question)) {
                     dialogueActive = false
                     val phrase = "Ладно, отбой. Зови, когда опять понадоблюсь."
@@ -130,6 +131,40 @@ internal object YandexVoiceAssistant {
                 onDiagnostic("Автоматическая обработка: " + safeError(e))
             }
         }
+    }
+
+    private fun normalizeSpeechText(value: String): String =
+        value.lowercase(Locale.ROOT).replace('ё', 'е')
+            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+
+    /** Returns the token range for a likely spoken form of "Ханин". */
+    private fun findWakeWord(text: String): IntRange? {
+        val tokens = Regex("[\\p{L}]+").findAll(text)
+        val accepted = setOf("ханин", "ханина", "ханину", "ханином", "ханине", "ханинь", "хани", "ханя", "хэнин", "канин")
+        for (match in tokens) {
+            val token = match.value
+            if (token in accepted || (token.length in 4..6 && editDistanceAtMostOne(token, "ханин"))) {
+                return match.range
+            }
+        }
+        return null
+    }
+
+    private fun editDistanceAtMostOne(a: String, b: String): Boolean {
+        if (kotlin.math.abs(a.length - b.length) > 1) return false
+        var i = 0
+        var j = 0
+        var edits = 0
+        while (i < a.length && j < b.length) {
+            if (a[i] == b[j]) { i++; j++ } else {
+                edits++
+                if (edits > 1) return false
+                if (a.length > b.length) i++ else if (b.length > a.length) j++ else { i++; j++ }
+            }
+        }
+        if (i < a.length || j < b.length) edits++
+        return edits <= 1
     }
 
     private fun recognizeOffline(context: Context, pcm: ShortArray, sampleRate: Int): String {
