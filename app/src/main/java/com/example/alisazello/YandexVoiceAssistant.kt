@@ -39,7 +39,8 @@ internal object YandexVoiceAssistant {
         val session: Session,
         val audio: ShortArray,
         val attempts: Int = 0,
-        val onDiagnostic: (String) -> Unit = {}
+        val onDiagnostic: (String) -> Unit = {},
+        val priority: Boolean = false
     )
     private val replyQueue = java.util.concurrent.LinkedBlockingDeque<ReplyItem>()
     private val endedSessions = java.util.concurrent.ConcurrentHashMap.newKeySet<Session>()
@@ -204,13 +205,21 @@ internal object YandexVoiceAssistant {
     @Volatile private var activeWatchdog: Runnable? = null
     @Volatile private var activeCompleted: java.util.concurrent.atomic.AtomicBoolean? = null
 
-    fun speakInChannel(session: Session, audio: ShortArray, onDiagnostic: (String) -> Unit = {}) {
+    fun speakInChannel(
+        session: Session,
+        audio: ShortArray,
+        priority: Boolean = false,
+        onDiagnostic: (String) -> Unit = {}
+    ) {
         if (audio.isEmpty()) return
         synchronized(queueLock) {
-            // Keep a small backlog. If replies pile up, discard the oldest waiting reply.
-            while (replyQueue.size >= 3) replyQueue.poll()
+            // Manual user requests are placed ahead of waiting automatic replies.
+            while (replyQueue.size >= 3) {
+                if (priority) replyQueue.pollLast() else replyQueue.poll()
+            }
             endedSessions.remove(session)
-            replyQueue.addLast(ReplyItem(session, audio.copyOf(), onDiagnostic = onDiagnostic))
+            val item = ReplyItem(session, audio.copyOf(), onDiagnostic = onDiagnostic, priority = priority)
+            if (priority) replyQueue.addFirst(item) else replyQueue.addLast(item)
         }
         main.post { drainReplyQueue() }
     }
@@ -265,7 +274,7 @@ internal object YandexVoiceAssistant {
                 if (!endedSessions.contains(session) && item.attempts < MAX_AIRTIME_RETRIES) {
                     synchronized(queueLock) {
                         while (replyQueue.size >= 3) replyQueue.poll()
-                        replyQueue.addFirst(ReplyItem(session, audio, item.attempts + 1, onDiagnostic))
+                        replyQueue.addFirst(ReplyItem(session, audio, item.attempts + 1, onDiagnostic, item.priority))
                     }
                 }
                 finishOnce(completed)
@@ -318,7 +327,7 @@ internal object YandexVoiceAssistant {
             if (!endedSessions.contains(session) && item.attempts < MAX_AIRTIME_RETRIES) {
                 synchronized(queueLock) {
                     while (replyQueue.size >= 3) replyQueue.poll()
-                    replyQueue.addFirst(ReplyItem(session, audio, item.attempts + 1, onDiagnostic))
+                    replyQueue.addFirst(ReplyItem(session, audio, item.attempts + 1, onDiagnostic, item.priority))
                 }
             }
             main.postDelayed({ finishOnce(completed) }, RETRY_INTERVAL_MS)
