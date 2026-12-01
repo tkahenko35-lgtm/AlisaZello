@@ -26,8 +26,8 @@ import com.github.csukuangfj.piper.phonemize.piperPhonemizeText
 
 /**
  * Speech pipeline for Zello channel audio:
- * incoming Zello PCM -> Groq Whisper STT -> Groq chat -> Android TTS -> Zello PCM.
- * It never opens or records the phone microphone.
+ * Incoming Zello PCM -> Groq Whisper STT -> GigaChat (when configured) -> Piper -> Zello PCM.
+ * Manual phone speech is recognized by Android, then sent to GigaChat and the same Piper/Zello output path.
  */
 internal object YandexVoiceAssistant {
     // Audio delivery workers and a separate serial request pipeline: prevents overlapping STT/LLM/TTS calls from racing the dialogue state.
@@ -196,7 +196,7 @@ internal object YandexVoiceAssistant {
     }
 
     /** Replies are serialized. Failed/blocked streams are forcibly released so one item cannot wedge the queue. */
-    private const val RETRY_INTERVAL_MS = 2000L
+    private const val RETRY_INTERVAL_MS = 3000L
     private const val MAX_AIRTIME_RETRIES = 150 // retry for up to about five minutes
     private val queueLock = Any()
     @Volatile private var activeSession: Session? = null
