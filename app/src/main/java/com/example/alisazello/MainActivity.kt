@@ -87,6 +87,35 @@ private object SecureCredentialStore {
     fun clear(context: android.content.Context) { context.getSharedPreferences(PREFS, 0).edit().clear().apply() }
 }
 
+/** GigaChat authorization key encrypted locally with Android Keystore. */
+private object GigaChatCredentialStore {
+    private const val PREFS = "alisa_gigachat_secure"
+    private const val KEY_ALIAS = "alisa_gigachat_key"
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings("NoPadding")
+            .setRandomizedEncryptionRequired(true).build())
+        return gen.generateKey()
+    }
+    fun save(context: android.content.Context, value: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE, key())
+        val data = cipher.doFinal(value.trim().toByteArray(StandardCharsets.UTF_8))
+        context.getSharedPreferences(PREFS, 0).edit().putString("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .putString("data", Base64.encodeToString(data, Base64.NO_WRAP)).apply()
+    }
+    fun read(context: android.content.Context): String = runCatching {
+        val p = context.getSharedPreferences(PREFS, 0)
+        val iv = Base64.decode(p.getString("iv", null), Base64.NO_WRAP)
+        val data = Base64.decode(p.getString("data", null), Base64.NO_WRAP)
+        val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+        String(c.doFinal(data), StandardCharsets.UTF_8)
+    }.getOrDefault("")
+    fun clear(context: android.content.Context) { context.getSharedPreferences(PREFS, 0).edit().clear().apply() }
+}
+
 /** Gemini API key encrypted locally with Android Keystore. */
 private object GeminiCredentialStore {
     private const val PREFS = "alisa_gemini_secure"
@@ -224,7 +253,7 @@ private fun AlisaApp() {
     var groqApiKey by remember { mutableStateOf(GroqCredentialStore.read(context)) }
     var groqSaved by remember { mutableStateOf(groqApiKey.isNotBlank()) }
     var geminiApiKey by remember { mutableStateOf(GeminiCredentialStore.read(context)) }
-    var geminiSaved by remember { mutableStateOf(geminiApiKey.isNotBlank()) }
+    var geminiSaved by remember { mutableStateOf(geminiApiKey.isNotBlank()) }\n    var gigaChatApiKey by remember { mutableStateOf(GigaChatCredentialStore.read(context)) }\n    var gigaChatSaved by remember { mutableStateOf(gigaChatApiKey.isNotBlank()) }
     var connectionStatus by remember { mutableStateOf("Не подключено") }
     var connectedChannel by remember { mutableStateOf<String?>(null) }
     var zelloSession by remember { mutableStateOf<Session?>(null) }
@@ -245,6 +274,31 @@ private fun AlisaApp() {
         } else musicStatus = "Разрешение не получено или Zello не подключён."
     }
 
+
+    val voiceInputLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val recognized = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
+        if (result.resultCode != android.app.Activity.RESULT_OK || recognized.isBlank()) {
+            assistantDiagnostic = "Речь не распознана. Попробуй ещё раз."
+        } else {
+            val session = zelloSession
+            val key = GigaChatCredentialStore.read(context)
+            if (session == null) assistantDiagnostic = "Сначала подключись к каналу Zello."
+            else if (key.isBlank()) assistantDiagnostic = "Сначала сохрани ключ авторизации GigaChat."
+            else {
+                assistantDiagnostic = "Распознано: «${recognized.take(100)}». Отправляю Ханину…"
+                YandexVoiceAssistant.processTextRequest(context, key, "manual", recognized,
+                    onDiagnostic = { message -> reconnectHandler.post { assistantDiagnostic = message } }
+                ) { _, replyAudio ->
+                    if (replyAudio != null) {
+                        reconnectHandler.post { assistantDiagnostic = "Ответ готов; ставлю голос Ханина в очередь Zello…" }
+                        YandexVoiceAssistant.speakInChannel(session, replyAudio) { message -> reconnectHandler.post { assistantDiagnostic = message } }
+                    }
+                }
+            }
+        }
+    }
 
     val channels = remember(context) {
         mutableStateListOf<String>().apply {
@@ -436,6 +490,19 @@ private fun AlisaApp() {
                                     if (GroqCredentialStore.read(context).isBlank()) "Включён, но сначала сохрани Groq API-ключ." else "Ханин включён. Скажи в канал: «Ханин, ты меня слышишь?»"
                                 } else "Ханин выключен"
                             }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text(if (assistantEnabled) "Выключить" else "Включить") }
+                            Button(onClick = {
+                                val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                    putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                                    putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Говори — Ханин тебя слушает")
+                                    putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                                }
+                                runCatching { voiceInputLauncher.launch(intent) }
+                                    .onFailure { assistantDiagnostic = "Не удалось запустить распознавание речи: ${it.message}" }
+                            }, modifier = Modifier.fillMaxWidth(), enabled = zelloSession != null && GigaChatCredentialStore.read(context).isNotBlank(), shape = RoundedCornerShape(16.dp)) {
+                                Icon(Icons.Default.Mic, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("Сказать Ханину")
+                            }
+                            Text("Скажи фразу в системном окне распознавания. В канал уйдёт только синтезированный голос Ханина.", color = Color.LightGray, fontSize = 11.sp)
                             Text(assistantDiagnostic, color = Color(0xFFB9C9FF), fontSize = 12.sp)
                         }
                     }
@@ -491,6 +558,20 @@ private fun AlisaApp() {
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("GigaChat — основной мозг Ханина", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            Text(if (gigaChatSaved) "Ключ GigaChat сохранён зашифрованным на телефоне." else "Вставь Authorization Key из кабинета GigaChat. Это ключ авторизации, не временный OAuth-токен.", color = Color.LightGray, fontSize = 12.sp)
+                            OutlinedTextField(value = gigaChatApiKey, onValueChange = { gigaChatApiKey = it; gigaChatSaved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("GigaChat Authorization Key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { if (gigaChatApiKey.isNotBlank()) runCatching { GigaChatCredentialStore.save(context, gigaChatApiKey) }.onSuccess { gigaChatSaved = true }.onFailure { gigaChatSaved = false } }, modifier = Modifier.weight(1f), enabled = gigaChatApiKey.isNotBlank()) { Text("Сохранить GigaChat") }
+                                OutlinedButton(onClick = { GigaChatCredentialStore.clear(context); gigaChatApiKey = ""; gigaChatSaved = false }) { Text("Очистить") }
+                            }
+                            Text("Ключ хранится в Android Keystore. Лимиты и бесплатность зависят от условий аккаунта GigaChat.", color = Color.LightGray, fontSize = 11.sp)
+                        }
+                    }
+                }
                             Text("Groq — нейросеть Ханина", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                             Text(if (groqSaved) "Ключ Groq сохранён на телефоне." else "Вставь API-ключ Groq. Он хранится зашифрованным на устройстве.", color = Color.LightGray, fontSize = 12.sp)
                             OutlinedTextField(value = groqApiKey, onValueChange = { groqApiKey = it; groqSaved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("Groq API key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
