@@ -120,7 +120,7 @@ internal object GigaChatClient {
             if (e.code != 401) throw e
             synchronized(this) { cachedToken = null }
             token = accessToken(context, authorizationKey)
-            responseBytes = chatRequest(token, body)
+            responseBytes = chatRequest(context, token, body)
         }
         val json = JSONObject(String(responseBytes, StandardCharsets.UTF_8))
         val answer = json.optJSONArray("choices")
