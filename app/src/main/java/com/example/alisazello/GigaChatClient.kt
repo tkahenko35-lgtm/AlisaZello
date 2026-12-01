@@ -62,7 +62,8 @@ internal object GigaChatClient {
         val keyFingerprint = fingerprint(authorizationKey.trim())
         cachedToken?.takeIf { it.keyFingerprint == keyFingerprint && it.expiresAtMs > now + 60_000L }?.let { return it.value }
 
-        val connection = (URL(OAUTH_URL).openConnection() as HttpsURLConnection).apply {\n            sslSocketFactory = trustedSocketFactory(context)
+        val connection = (URL(OAUTH_URL).openConnection() as HttpsURLConnection).apply {
+            sslSocketFactory = trustedSocketFactory(context)
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 25_000
