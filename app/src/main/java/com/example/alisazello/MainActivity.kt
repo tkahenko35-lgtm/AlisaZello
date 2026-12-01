@@ -565,7 +565,7 @@ private fun AlisaApp() {
                                 Button(onClick = { if (gigaChatApiKey.isNotBlank()) runCatching { GigaChatCredentialStore.save(context, gigaChatApiKey) }.onSuccess { gigaChatSaved = true }.onFailure { gigaChatSaved = false } }, modifier = Modifier.weight(1f), enabled = gigaChatApiKey.isNotBlank()) { Text("Сохранить GigaChat") }
                                 OutlinedButton(onClick = { GigaChatCredentialStore.clear(context); gigaChatApiKey = ""; gigaChatSaved = false }) { Text("Очистить") }
                             }
-                            Text("Ключ хранится в Android Keystore. Лимиты и бесплатность зависят от условий аккаунта GigaChat.", color = Color.LightGray, fontSize = 11.sp)
+                            Text("Ключ хранится в Android Keystore. Freemium и лимиты зависят от типа аккаунта и условий Сбера. Для API может потребоваться корневой сертификат НУЦ Минцифры; проверку TLS отключать нельзя.", color = Color.LightGray, fontSize = 11.sp)
                         }
                     }
                 }
