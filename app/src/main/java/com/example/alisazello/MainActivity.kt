@@ -230,29 +230,42 @@ private fun AlisaApp() {
     }
 
 
-    val voiceInputLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        voiceInputActive = false
-        val recognized = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
-        if (result.resultCode != android.app.Activity.RESULT_OK || recognized.isBlank()) {
-            assistantDiagnostic = "Речь не распознана. Попробуй ещё раз."
-        } else {
+    val manualMicPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
             val session = zelloSession
             val key = GigaChatCredentialStore.read(context)
             if (session == null) assistantDiagnostic = "Сначала подключись к каналу Zello."
             else if (key.isBlank()) assistantDiagnostic = "Сначала сохрани ключ авторизации GigaChat."
             else {
-                assistantDiagnostic = "Распознано: «${recognized.take(100)}». Отправляю Ханину…"
-                YandexVoiceAssistant.processTextRequest(context, key, "manual", recognized,
+                voiceInputActive = true
+                assistantDiagnostic = "Встроенный Vosk запускает запись с микрофона…"
+                YandexVoiceAssistant.startManualRecognition(context,
                     onDiagnostic = { message -> reconnectHandler.post { assistantDiagnostic = message } }
-                ) { _, replyAudio ->
-                    if (replyAudio != null) {
-                        reconnectHandler.post { assistantDiagnostic = "Ответ готов; ставлю голос Ханина в очередь Zello…" }
-                        YandexVoiceAssistant.speakInChannel(session, replyAudio, priority = true) { message -> reconnectHandler.post { assistantDiagnostic = message } }
+                ) { recognized ->
+                    reconnectHandler.post {
+                        voiceInputActive = false
+                        if (recognized.isNullOrBlank()) assistantDiagnostic = "Фраза не распознана. Попробуй ещё раз."
+                        else {
+                            assistantDiagnostic = "Распознано: «${recognized.take(100)}». Отправляю Ханину…"
+                            YandexVoiceAssistant.processTextRequest(context, key, "manual", recognized,
+                                onDiagnostic = { message -> reconnectHandler.post { assistantDiagnostic = message } }
+                            ) { _, replyAudio ->
+                                if (replyAudio != null) {
+                                    reconnectHandler.post { assistantDiagnostic = "Ответ готов; ставлю голос Ханина в очередь Zello…" }
+                                    YandexVoiceAssistant.speakInChannel(session, replyAudio, priority = true) { message ->
+                                        reconnectHandler.post { assistantDiagnostic = message }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
+        } else {
+            voiceInputActive = false
+            assistantDiagnostic = "Для кнопки «Сказать Ханину» необходимо разрешить доступ к микрофону."
         }
     }
 
@@ -443,20 +456,11 @@ private fun AlisaApp() {
                                 } else "Ханин выключен"
                             }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text(if (assistantEnabled) "Выключить" else "Включить") }
                             Button(onClick = {
-                                val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                    putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                    putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-                                    putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Говори — Ханин тебя слушает")
-                                    putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                                }
-                                voiceInputActive = true
-                                assistantDiagnostic = "Кнопка активна — слушаю твою речь…"
-                                runCatching { voiceInputLauncher.launch(intent) }
-                                    .onFailure { voiceInputActive = false; assistantDiagnostic = "Не удалось запустить распознавание речи: ${it.message}" }
-                            }, modifier = Modifier.fillMaxWidth(), enabled = connectionStatus.startsWith("Подключено") && zelloSession != null && GigaChatCredentialStore.read(context).isNotBlank(), shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = if (voiceInputActive) Color(0xFFFF3B30) else Color(0xFF3478F6), contentColor = Color.White)) {
+                                if (!voiceInputActive) manualMicPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                            }, modifier = Modifier.fillMaxWidth(), enabled = connectionStatus.startsWith("Подключено") && zelloSession != null && GigaChatCredentialStore.read(context).isNotBlank() && !voiceInputActive, shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = if (voiceInputActive) Color(0xFFFF3B30) else Color(0xFF3478F6), contentColor = Color.White)) {
                                 Icon(Icons.Default.Mic, contentDescription = null); Spacer(Modifier.width(8.dp)); Text(if (voiceInputActive) "СЛУШАЮ — ГОВОРИ" else "Сказать Ханину")
                             }
-                            Text("Скажи фразу в системном окне распознавания. В канал уйдёт только синтезированный голос Ханина.", color = Color.LightGray, fontSize = 11.sp)
+                            Text("Говори после нажатия: встроенный Vosk распознаёт речь офлайн, имя Ханина произносить не нужно.", color = Color.LightGray, fontSize = 11.sp)
                             Text(assistantDiagnostic, color = Color(0xFFB9C9FF), fontSize = 12.sp)
                         }
                     }
