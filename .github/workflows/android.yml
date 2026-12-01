@@ -1,8 +1,9 @@
 name: Build Alisa Radio APK
 
+# APK build requested by user, triggered by a branch commit.
 on:
   push:
-    branches: [main, hanin-groq-free-api]
+    branches: [main, hanin-groq-free-api, hanin-gigachat-push-to-talk]
   workflow_dispatch:
 
 jobs:
@@ -31,16 +32,28 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
-      - name: Prepare offline Piper voice and Sherpa native libraries (x86_64)
+      - name: Prepare offline Piper voice and Sherpa native libraries (x86_64 + arm64-v8a)
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p app/src/main/assets/tts app/src/main/jniLibs/x86_64
+          mkdir -p app/src/main/assets/tts app/src/main/assets/vosk-model-small-ru-0.22 app/src/main/jniLibs/x86_64 app/src/main/jniLibs/arm64-v8a
+          curl --fail --location --retry 3 -o app/src/main/assets/russian_trusted_root_ca_pem.crt https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt
           curl -L --retry 3 -o sherpa-android.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-android.tar.bz2
           mkdir -p sherpa-native
           tar -xjf sherpa-android.tar.bz2 -C sherpa-native
-          find sherpa-native -type f -name '*.so' | grep x86_64 | while read -r lib; do cp "$lib" app/src/main/jniLibs/x86_64/; done
-          test -f app/src/main/jniLibs/x86_64/libsherpa-onnx-jni.so
+          for abi in x86_64 arm64-v8a; do
+            count=0
+            while IFS= read -r lib; do
+              cp "$lib" "app/src/main/jniLibs/$abi/"
+              count=$((count + 1))
+            done < <(find sherpa-native -type f -path "*/$abi/*.so")
+            test "$count" -gt 0
+            test -f "app/src/main/jniLibs/$abi/libsherpa-onnx-jni.so"
+            echo "Prepared $count Sherpa native libraries for $abi"
+          done
+          curl --fail --location --retry 3 -o vosk-ru.zip https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip
+          unzip -q vosk-ru.zip
+          cp -a vosk-model-small-ru-0.22/. app/src/main/assets/vosk-model-small-ru-0.22/
           curl -L --retry 3 -o dmitri.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium.tar.bz2
           mkdir -p dmitri-model
           tar -xjf dmitri.tar.bz2 -C dmitri-model

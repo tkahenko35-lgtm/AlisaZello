@@ -10,8 +10,8 @@ android {
         applicationId = "com.example.alisazello"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 5
+        versionName = "0.5"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
@@ -46,5 +46,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("com.zello:zello-channel-sdk:0.5.2")
     implementation("com.github.csukuangfj.piper-phonemize:piper-phonemize:v1.6.1")
+    implementation("com.alphacephei:vosk-android:0.3.47")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
