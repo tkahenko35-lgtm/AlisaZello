@@ -197,6 +197,7 @@ private fun AlisaApp() {
     var assistantEnabled by remember { mutableStateOf(preferences.getBoolean("assistant_enabled", false)) }
     val latestAssistantEnabled by rememberUpdatedState(assistantEnabled)
     var assistantDiagnostic by remember { mutableStateOf("Ожидание обращения «Ханин»") }
+    var voiceInputActive by remember { mutableStateOf(false) }
     var newChannel by remember { mutableStateOf("") }
     var tokenInput by remember { mutableStateOf(SecureTokenStore.read(context)) }
     var tokenSaved by remember { mutableStateOf(tokenInput.isNotBlank()) }
@@ -232,6 +233,7 @@ private fun AlisaApp() {
     val voiceInputLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        voiceInputActive = false
         val recognized = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
         if (result.resultCode != android.app.Activity.RESULT_OK || recognized.isBlank()) {
             assistantDiagnostic = "Речь не распознана. Попробуй ещё раз."
@@ -447,10 +449,12 @@ private fun AlisaApp() {
                                     putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Говори — Ханин тебя слушает")
                                     putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                                 }
+                                voiceInputActive = true
+                                assistantDiagnostic = "Кнопка активна — слушаю твою речь…"
                                 runCatching { voiceInputLauncher.launch(intent) }
-                                    .onFailure { assistantDiagnostic = "Не удалось запустить распознавание речи: ${it.message}" }
-                            }, modifier = Modifier.fillMaxWidth(), enabled = connectionStatus.startsWith("Подключено") && zelloSession != null && GigaChatCredentialStore.read(context).isNotBlank(), shape = RoundedCornerShape(16.dp)) {
-                                Icon(Icons.Default.Mic, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("Сказать Ханину")
+                                    .onFailure { voiceInputActive = false; assistantDiagnostic = "Не удалось запустить распознавание речи: ${it.message}" }
+                            }, modifier = Modifier.fillMaxWidth(), enabled = connectionStatus.startsWith("Подключено") && zelloSession != null && GigaChatCredentialStore.read(context).isNotBlank(), shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = if (voiceInputActive) Color(0xFFFF3B30) else Color(0xFF3478F6), contentColor = Color.White)) {
+                                Icon(Icons.Default.Mic, contentDescription = null); Spacer(Modifier.width(8.dp)); Text(if (voiceInputActive) "СЛУШАЮ — ГОВОРИ" else "Сказать Ханину")
                             }
                             Text("Скажи фразу в системном окне распознавания. В канал уйдёт только синтезированный голос Ханина.", color = Color.LightGray, fontSize = 11.sp)
                             Text(assistantDiagnostic, color = Color(0xFFB9C9FF), fontSize = 12.sp)
