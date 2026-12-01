@@ -142,15 +142,15 @@ internal object YandexVoiceAssistant {
                     onReply(phrase, synthesize(context, phrase))
                     return@execute
                 }
-                onDiagnostic("Запрашиваю ответ у Groq…")
                 val answer = if (isMusicCommand(question)) {
                     UniversalMusicController.handle(context, question)
-                } else if (gigachatAuthorizationKey.isNotBlank()) {
-                    onDiagnostic("Запрашиваю основной ИИ GigaChat…")
-                    GigaChatClient.ask(context, gigachatAuthorizationKey, sender, question)
                 } else {
-                    onDiagnostic("GigaChat не настроен; временно использую прежний резервный маршрут…")
-                    askWithFallback(groqApiKey, geminiApiKey, sender, question)
+                    if (gigachatAuthorizationKey.isBlank()) {
+                        onDiagnostic("GigaChat не подключён: ключ отсутствует. Groq здесь используется только для распознавания речи.")
+                        return@execute
+                    }
+                    onDiagnostic("Отправляю распознанную речь в GigaChat (Groq только распознаёт аудио)…")
+                    GigaChatClient.ask(context, gigachatAuthorizationKey, sender, question)
                 }
                 onDiagnostic("Ответ получен; синтезирую русскую речь…")
                 val audio = synthesize(context, answer)
