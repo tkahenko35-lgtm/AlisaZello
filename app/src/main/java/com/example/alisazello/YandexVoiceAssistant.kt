@@ -348,7 +348,7 @@ internal object YandexVoiceAssistant {
 
     private fun finishReplyQueue() {
         replyQueueRunning = false
-        main.postDelayed({ drainReplyQueue() }, 500L)
+        main.post { drainReplyQueue() }
     }
 
     private fun recognize(apiKey: String, samples: ShortArray): String {
