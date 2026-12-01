@@ -321,7 +321,7 @@ internal object YandexVoiceAssistant {
                     replyQueue.addFirst(ReplyItem(session, audio, item.attempts + 1, onDiagnostic))
                 }
             }
-            main.postDelayed({ finishOnce(completed) }, 500L)
+            main.postDelayed({ finishOnce(completed) }, RETRY_INTERVAL_MS)
         } else {
             activeStream = stream
         }
