@@ -1,0 +1,133 @@
+package com.example.alisazello
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * GigaChat REST client. Authorization key is supplied by the encrypted credential
+ * store; OAuth access tokens are cached only in memory and refreshed before expiry.
+ */
+internal object GigaChatClient {
+    private const val OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+    private const val CHAT_URL = "https://gigachat.devices.sberbank.ru/api/v1/chat/completions"
+    private const val MODEL = "GigaChat"
+    private const val MAX_HISTORY_MESSAGES = 20
+
+    private data class Token(val value: String, val expiresAtMs: Long)
+    @Volatile private var cachedToken: Token? = null
+    private val histories = ConcurrentHashMap<String, MutableList<Pair<String, String>>>()
+
+    @Synchronized
+    private fun accessToken(authorizationKey: String): String {
+        val now = System.currentTimeMillis()
+        cachedToken?.takeIf { it.expiresAtMs > now + 60_000L }?.let { return it.value }
+
+        val connection = (URL(OAUTH_URL).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 25_000
+            doOutput = true
+            setRequestProperty("Authorization", "Basic ${authorizationKey.trim()}")
+            setRequestProperty("RqUID", UUID.randomUUID().toString())
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            setRequestProperty("Accept", "application/json")
+        }
+        val payload = "scope=" + URLEncoder.encode("GIGACHAT_API_PERS", "UTF-8")
+        val response = try {
+            connection.outputStream.use { it.write(payload.toByteArray(StandardCharsets.UTF_8)) }
+            readResponse(connection, "GigaChat OAuth")
+        } finally {
+            connection.disconnect()
+        }
+        val json = JSONObject(String(response, StandardCharsets.UTF_8))
+        val token = json.optString("access_token").trim()
+        if (token.isBlank()) throw IllegalStateException("GigaChat не выдал access_token")
+        val rawExpiry = json.optLong("expires_at", 0L)
+        val expiryMs = when {
+            rawExpiry <= 0L -> now + 25 * 60_000L
+            rawExpiry > 10_000_000_000L -> rawExpiry
+            else -> rawExpiry * 1000L
+        }
+        cachedToken = Token(token, expiryMs)
+        return token
+    }
+
+    fun ask(authorizationKey: String, sender: String, question: String): String {
+        require(authorizationKey.isNotBlank()) { "Не сохранён ключ авторизации GigaChat" }
+        require(question.isNotBlank()) { "Пустой запрос" }
+        val history = histories.computeIfAbsent(sender.trim().ifBlank { "manual" }) { mutableListOf() }
+        val systemPrompt = "Ты Ханин — живой, умный и остроумный русскоязычный собеседник в Zello. Отвечай естественно, разговорно и по делу. Не повторяй имя или ник собеседника. Не начинай каждый ответ с приветствия. Допускай крепкий разговорный юмор и мат, когда это уместно, но не превращай каждую реплику в ругань. На простой вопрос отвечай кратко, на сложный — содержательно. Не выдумывай факты; если не уверен, скажи об этом. Отвечай исключительно по-русски."
+        val messages = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
+        synchronized(history) {
+            history.forEach { (role, text) ->
+                messages.put(JSONObject().put("role", role).put("content", text))
+            }
+            messages.put(JSONObject().put("role", "user").put("content", question))
+        }
+        val body = JSONObject()
+            .put("model", MODEL)
+            .put("temperature", 0.82)
+            .put("max_tokens", 700)
+            .put("messages", messages)
+
+        var responseBytes: ByteArray
+        var token = accessToken(authorizationKey)
+        try {
+            responseBytes = chatRequest(token, body)
+        } catch (e: GigaChatHttpException) {
+            if (e.code != 401) throw e
+            synchronized(this) { cachedToken = null }
+            token = accessToken(authorizationKey)
+            responseBytes = chatRequest(token, body)
+        }
+        val json = JSONObject(String(responseBytes, StandardCharsets.UTF_8))
+        val answer = json.optJSONArray("choices")
+            ?.optJSONObject(0)?.optJSONObject("message")
+            ?.optString("content").orEmpty().trim()
+        if (answer.isBlank()) throw IllegalStateException("GigaChat вернул пустой ответ")
+        synchronized(history) {
+            history.add("user" to question)
+            history.add("assistant" to answer)
+            while (history.size > MAX_HISTORY_MESSAGES) history.removeAt(0)
+        }
+        return answer.take(900)
+    }
+
+    private fun chatRequest(token: String, body: JSONObject): ByteArray {
+        val connection = (URL(CHAT_URL).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 45_000
+            doOutput = true
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Accept", "application/json")
+        }
+        return try {
+            connection.outputStream.use { it.write(body.toString().toByteArray(StandardCharsets.UTF_8)) }
+            readResponse(connection, "GigaChat")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun readResponse(connection: HttpURLConnection, service: String): ByteArray {
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val data = stream?.use { it.readBytes() } ?: ByteArray(0)
+        if (code !in 200..299) {
+            throw GigaChatHttpException(code, "$service HTTP $code: " +
+                String(data, StandardCharsets.UTF_8).take(220))
+        }
+        return data
+    }
+
+    private class GigaChatHttpException(val code: Int, message: String) :
+        IllegalStateException(message)
+}
