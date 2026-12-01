@@ -558,9 +558,6 @@ private fun AlisaApp() {
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item {
-                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("GigaChat — основной мозг Ханина", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                             Text(if (gigaChatSaved) "Ключ GigaChat сохранён зашифрованным на телефоне." else "Вставь Authorization Key из кабинета GigaChat. Это ключ авторизации, не временный OAuth-токен.", color = Color.LightGray, fontSize = 12.sp)
                             OutlinedTextField(value = gigaChatApiKey, onValueChange = { gigaChatApiKey = it; gigaChatSaved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("GigaChat Authorization Key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
@@ -572,14 +569,17 @@ private fun AlisaApp() {
                         }
                     }
                 }
-                            Text("Groq — нейросеть Ханина", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                            Text(if (groqSaved) "Ключ Groq сохранён на телефоне." else "Вставь API-ключ Groq. Он хранится зашифрованным на устройстве.", color = Color.LightGray, fontSize = 12.sp)
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Groq — распознавание входящего голоса", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            Text(if (groqSaved) "Ключ Groq сохранён на телефоне." else "Groq пока нужен для распознавания речи, поступающей из канала Zello.", color = Color.LightGray, fontSize = 12.sp)
                             OutlinedTextField(value = groqApiKey, onValueChange = { groqApiKey = it; groqSaved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("Groq API key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = { if (groqApiKey.isNotBlank()) runCatching { GroqCredentialStore.save(context, groqApiKey) }.onSuccess { groqSaved = true }.onFailure { groqSaved = false } }, modifier = Modifier.weight(1f), enabled = groqApiKey.isNotBlank()) { Text("Сохранить Groq") }
                                 OutlinedButton(onClick = { GroqCredentialStore.clear(context); groqApiKey = ""; groqSaved = false }) { Text("Очистить") }
                             }
-                            Text("Groq используется для распознавания речи и ответов. Голосовой вывод — встроенный движок Android.", color = Color.LightGray, fontSize = 11.sp)
+                            Text("Groq используется только для Whisper STT в автоматическом режиме. Ответы формирует GigaChat, голос синтезирует Piper.", color = Color.LightGray, fontSize = 11.sp)
                         }
                     }
                 }
