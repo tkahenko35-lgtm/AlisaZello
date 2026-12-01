@@ -117,44 +117,22 @@ internal object GigaChatClient {
             }
             messages.put(JSONObject().put("role", "user").put("content", question))
         }
+        // Avoid an extra /models round-trip on every request. Use the standard model directly.
         val body = JSONObject()
-            .put("temperature", 0.82)
-            .put("max_tokens", 700)
+            .put("temperature", 0.72)
+            .put("max_tokens", 260)
             .put("messages", messages)
+            .put("model", MODEL)
 
         var token = accessToken(context, authorizationKey)
-        val availableModels = runCatching { fetchModels(context, token) }.getOrDefault(emptyList())
-        val modelCandidates = (availableModels.filter { it.contains("GigaChat", ignoreCase = true) } +
-            listOf("GigaChat", "GigaChat-2", "GigaChat-2-Pro", "GigaChat-Pro", "GigaChat-Max"))
-            .distinct()
-        var responseBytes: ByteArray? = null
-        var lastModelError: Exception? = null
-        for (model in modelCandidates) {
-            body.put("model", model)
-            try {
-                responseBytes = chatRequest(context, token, body)
-                break
-            } catch (e: GigaChatHttpException) {
-                if (e.code == 401) {
-                    synchronized(this) { cachedToken = null }
-                    token = accessToken(context, authorizationKey)
-                    try {
-                        responseBytes = chatRequest(context, token, body)
-                        break
-                    } catch (retry: GigaChatHttpException) {
-                        lastModelError = retry
-                        if (retry.code != 404) throw retry
-                    }
-                } else {
-                    lastModelError = e
-                    if (e.code != 404) throw e
-                }
-            }
+        val successfulBytes = try {
+            chatRequest(context, token, body)
+        } catch (e: GigaChatHttpException) {
+            if (e.code != 401) throw e
+            synchronized(this) { cachedToken = null }
+            token = accessToken(context, authorizationKey)
+            chatRequest(context, token, body)
         }
-        val successfulBytes = responseBytes ?: throw IllegalStateException(
-            "GigaChat: не удалось подобрать доступную модель. " +
-                (lastModelError?.message ?: "Список моделей не получен или пуст.")
-        )
         val json = JSONObject(String(successfulBytes, StandardCharsets.UTF_8))
         val answer = json.optJSONArray("choices")
             ?.optJSONObject(0)?.optJSONObject("message")
