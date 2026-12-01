@@ -293,7 +293,7 @@ private fun AlisaApp() {
                 ) { _, replyAudio ->
                     if (replyAudio != null) {
                         reconnectHandler.post { assistantDiagnostic = "Ответ готов; ставлю голос Ханина в очередь Zello…" }
-                        YandexVoiceAssistant.speakInChannel(session, replyAudio) { message -> reconnectHandler.post { assistantDiagnostic = message } }
+                        YandexVoiceAssistant.speakInChannel(session, replyAudio, priority = true) { message -> reconnectHandler.post { assistantDiagnostic = message } }
                     }
                 }
             }
