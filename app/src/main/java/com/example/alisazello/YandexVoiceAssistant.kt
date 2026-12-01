@@ -273,7 +273,7 @@ internal object YandexVoiceAssistant {
                 runCatching { activeStream?.stop() }
                 if (!endedSessions.contains(session) && item.attempts < MAX_AIRTIME_RETRIES) {
                     synchronized(queueLock) {
-                        while (replyQueue.size >= 3) replyQueue.poll()
+                        while (replyQueue.size >= 3) { if (item.priority) replyQueue.pollLast() else replyQueue.poll() }
                         replyQueue.addFirst(ReplyItem(session, audio, item.attempts + 1, onDiagnostic, item.priority))
                     }
                 }
@@ -326,7 +326,7 @@ internal object YandexVoiceAssistant {
             main.removeCallbacks(airtimeWatchdog)
             if (!endedSessions.contains(session) && item.attempts < MAX_AIRTIME_RETRIES) {
                 synchronized(queueLock) {
-                    while (replyQueue.size >= 3) replyQueue.poll()
+                    while (replyQueue.size >= 3) { if (item.priority) replyQueue.pollLast() else replyQueue.poll() }
                     replyQueue.addFirst(ReplyItem(session, audio, item.attempts + 1, onDiagnostic, item.priority))
                 }
             }
