@@ -253,7 +253,9 @@ private fun AlisaApp() {
     var groqApiKey by remember { mutableStateOf(GroqCredentialStore.read(context)) }
     var groqSaved by remember { mutableStateOf(groqApiKey.isNotBlank()) }
     var geminiApiKey by remember { mutableStateOf(GeminiCredentialStore.read(context)) }
-    var geminiSaved by remember { mutableStateOf(geminiApiKey.isNotBlank()) }\n    var gigaChatApiKey by remember { mutableStateOf(GigaChatCredentialStore.read(context)) }\n    var gigaChatSaved by remember { mutableStateOf(gigaChatApiKey.isNotBlank()) }
+    var geminiSaved by remember { mutableStateOf(geminiApiKey.isNotBlank()) }
+    var gigaChatApiKey by remember { mutableStateOf(GigaChatCredentialStore.read(context)) }
+    var gigaChatSaved by remember { mutableStateOf(gigaChatApiKey.isNotBlank()) }
     var connectionStatus by remember { mutableStateOf("Не подключено") }
     var connectedChannel by remember { mutableStateOf<String?>(null) }
     var zelloSession by remember { mutableStateOf<Session?>(null) }
