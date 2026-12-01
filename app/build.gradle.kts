@@ -46,5 +46,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("com.zello:zello-channel-sdk:0.5.2")
     implementation("com.github.csukuangfj.piper-phonemize:piper-phonemize:v1.6.1")
+    implementation("com.alphacephei:vosk-android:0.3.47")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
