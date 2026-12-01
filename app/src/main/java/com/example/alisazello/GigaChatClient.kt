@@ -56,10 +56,35 @@ internal object GigaChatClient {
         SSLContext.getDefault().socketFactory
     }
 
+    /**
+     * Accept either the bare Authorization Key or a copied full Basic header.
+     * Also tolerate a raw ClientID:ClientSecret pair by encoding it as required by OAuth.
+     * Never log this value.
+     */
+    private fun normalizeAuthorizationKey(input: String): String {
+        var value = input.trim().trim('"', '\'')
+        value = value.replace(Regex("(?i)^authorization\\s*:\\s*"), "")
+        value = value.replace(Regex("(?i)^basic\\s+"), "")
+        value = value.filterNot { it.isWhitespace() }
+        if (value.contains(':')) {
+            val decoded = runCatching {
+                String(android.util.Base64.decode(value, android.util.Base64.DEFAULT), StandardCharsets.UTF_8)
+            }.getOrNull()
+            if (decoded != null && decoded.contains(':')) return value
+            return android.util.Base64.encodeToString(
+                value.toByteArray(StandardCharsets.UTF_8),
+                android.util.Base64.NO_WRAP
+            )
+        }
+        return value
+    }
+
     @Synchronized
     private fun accessToken(context: Context, authorizationKey: String): String {
         val now = System.currentTimeMillis()
-        val keyFingerprint = fingerprint(authorizationKey.trim())
+        val normalizedKey = normalizeAuthorizationKey(authorizationKey)
+        require(normalizedKey.isNotBlank()) { "Пустой ключ авторизации GigaChat" }
+        val keyFingerprint = fingerprint(normalizedKey)
         cachedToken?.takeIf { it.keyFingerprint == keyFingerprint && it.expiresAtMs > now + 60_000L }?.let { return it.value }
 
         val connection = (URL(OAUTH_URL).openConnection() as HttpsURLConnection).apply {
@@ -68,7 +93,7 @@ internal object GigaChatClient {
             connectTimeout = 20_000
             readTimeout = 25_000
             doOutput = true
-            setRequestProperty("Authorization", "Basic ${authorizationKey.trim()}")
+            setRequestProperty("Authorization", "Basic $normalizedKey")
             setRequestProperty("RqUID", UUID.randomUUID().toString())
             setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             setRequestProperty("Accept", "application/json")
