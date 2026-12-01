@@ -91,6 +91,7 @@ internal object YandexVoiceAssistant {
         context: Context,
         groqApiKey: String,
         geminiApiKey: String,
+        gigachatAuthorizationKey: String,
         sender: String,
         pcm: ShortArray,
         sampleRate: Int,
@@ -143,7 +144,11 @@ internal object YandexVoiceAssistant {
                 onDiagnostic("Запрашиваю ответ у Groq…")
                 val answer = if (isMusicCommand(question)) {
                     UniversalMusicController.handle(context, question)
+                } else if (gigachatAuthorizationKey.isNotBlank()) {
+                    onDiagnostic("Запрашиваю основной ИИ GigaChat…")
+                    GigaChatClient.ask(gigachatAuthorizationKey, sender, question)
                 } else {
+                    onDiagnostic("GigaChat не настроен; временно использую прежний резервный маршрут…")
                     askWithFallback(groqApiKey, geminiApiKey, sender, question)
                 }
                 onDiagnostic("Ответ получен; синтезирую русскую речь…")
@@ -155,6 +160,36 @@ internal object YandexVoiceAssistant {
                 // produce empty/corrupt audio and destabilize the Zello session.
                 val detail = safeError(e)
                 onDiagnostic("Обработка прервана: $detail. Эфир не закрываю; повтори обращение.")
+                onReply("Не получилось обработать запрос. Попробуй ещё раз.", null)
+            }
+        }
+    }
+
+    /** Manual phone-microphone text request: GigaChat -> existing Piper -> existing Zello queue. */
+    fun processTextRequest(
+        context: Context,
+        gigachatAuthorizationKey: String,
+        sender: String,
+        question: String,
+        onDiagnostic: (String) -> Unit = {},
+        onReply: (String, ShortArray?) -> Unit
+    ) {
+        requestWorker.execute {
+            try {
+                if (question.isBlank()) throw IllegalArgumentException("Не удалось распознать речь")
+                onDiagnostic("Отправляю распознанную фразу в GigaChat…")
+                val answer = if (isMusicCommand(question)) {
+                    UniversalMusicController.handle(context, question)
+                } else {
+                    GigaChatClient.ask(gigachatAuthorizationKey, sender, question)
+                }
+                onDiagnostic("GigaChat ответил; синтезирую голос Ханина через Piper…")
+                val audio = synthesize(context, answer)
+                onDiagnostic("Голос Ханина готов (${audio.size} аудиосэмплов)")
+                onReply(answer, audio)
+            } catch (e: Exception) {
+                val detail = safeError(e)
+                onDiagnostic("Голосовой запрос не выполнен: $detail")
                 onReply("Не получилось обработать запрос. Попробуй ещё раз.", null)
             }
         }
