@@ -147,7 +147,7 @@ internal object YandexVoiceAssistant {
                     UniversalMusicController.handle(context, question)
                 } else if (gigachatAuthorizationKey.isNotBlank()) {
                     onDiagnostic("Запрашиваю основной ИИ GigaChat…")
-                    GigaChatClient.ask(gigachatAuthorizationKey, sender, question)
+                    GigaChatClient.ask(context, gigachatAuthorizationKey, sender, question)
                 } else {
                     onDiagnostic("GigaChat не настроен; временно использую прежний резервный маршрут…")
                     askWithFallback(groqApiKey, geminiApiKey, sender, question)
@@ -182,7 +182,7 @@ internal object YandexVoiceAssistant {
                 val answer = if (isMusicCommand(question)) {
                     UniversalMusicController.handle(context, question)
                 } else {
-                    GigaChatClient.ask(gigachatAuthorizationKey, sender, question)
+                    GigaChatClient.ask(context, gigachatAuthorizationKey, sender, question)
                 }
                 onDiagnostic("GigaChat ответил; синтезирую голос Ханина через Piper…")
                 val audio = synthesize(context, answer)
