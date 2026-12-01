@@ -169,13 +169,7 @@ internal object YandexVoiceAssistant {
 
     private fun recognizeOffline(context: Context, pcm: ShortArray, sampleRate: Int): String {
         val samples = resample(pcm, sampleRate, TARGET_RATE)
-        val model = synchronized(modelLock) {
-            offlineModel ?: run {
-                val modelDir = File(context.filesDir, "vosk-model-small-ru-0.22")
-                if (!File(modelDir, "am").exists()) copyAssetTree(context, "vosk-model-small-ru-0.22", modelDir)
-                Model(modelDir.absolutePath).also { offlineModel = it }
-            }
-        }
+        val model = offlineModelFor(context)
         val bytes = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
             samples.forEach { putShort(it) }
         }.array()
@@ -184,6 +178,79 @@ internal object YandexVoiceAssistant {
             recognizer.acceptWaveForm(bytes, bytes.size)
             JSONObject(recognizer.finalResult).optString("text").trim()
         } finally { recognizer.close() }
+    }
+
+    private fun offlineModelFor(context: Context): Model = synchronized(modelLock) {
+        offlineModel ?: run {
+            val modelDir = File(context.filesDir, "vosk-model-small-ru-0.22")
+            if (!File(modelDir, "am").exists()) copyAssetTree(context, "vosk-model-small-ru-0.22", modelDir)
+            Model(modelDir.absolutePath).also { offlineModel = it }
+        }
+    }
+
+    /** Records from the device microphone and recognizes locally with the bundled Vosk model. */
+    fun startManualRecognition(
+        context: Context,
+        onDiagnostic: (String) -> Unit = {},
+        onResult: (String?) -> Unit
+    ) {
+        worker.execute {
+            var recorder: android.media.AudioRecord? = null
+            var recognizer: Recognizer? = null
+            try {
+                val rate = TARGET_RATE
+                val minBytes = android.media.AudioRecord.getMinBufferSize(
+                    rate, android.media.AudioFormat.CHANNEL_IN_MONO,
+                    android.media.AudioFormat.ENCODING_PCM_16BIT
+                )
+                if (minBytes <= 0) throw IllegalStateException("AudioRecord не поддерживает запись 16 кГц")
+                val bufferBytes = maxOf(minBytes, 4096)
+                recorder = android.media.AudioRecord(
+                    android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    rate, android.media.AudioFormat.CHANNEL_IN_MONO,
+                    android.media.AudioFormat.ENCODING_PCM_16BIT, bufferBytes
+                )
+                if (recorder.state != android.media.AudioRecord.STATE_INITIALIZED)
+                    throw IllegalStateException("Не удалось открыть микрофон")
+                recognizer = Recognizer(offlineModelFor(context), rate.toFloat())
+                onDiagnostic("Vosk слушает микрофон; говори сразу после сигнала…")
+                recorder.startRecording()
+                val buffer = ShortArray(2048)
+                val startedAt = System.currentTimeMillis()
+                var speechDetected = false
+                var lastSpeechAt = startedAt
+                while (System.currentTimeMillis() - startedAt < 10_000L) {
+                    val count = recorder.read(buffer, 0, buffer.size)
+                    if (count < 0) throw IllegalStateException("Ошибка чтения микрофона: $count")
+                    if (count == 0) continue
+                    var peak = 0
+                    for (i in 0 until count) peak = maxOf(peak, kotlin.math.abs(buffer[i].toInt()))
+                    if (peak > 420) {
+                        speechDetected = true
+                        lastSpeechAt = System.currentTimeMillis()
+                    }
+                    val pcmBytes = ByteBuffer.allocate(count * 2).order(ByteOrder.LITTLE_ENDIAN)
+                        .apply { for (i in 0 until count) putShort(buffer[i]) }.array()
+                    recognizer.acceptWaveForm(pcmBytes, pcmBytes.size)
+                    if (speechDetected && System.currentTimeMillis() - lastSpeechAt > 1_700L) break
+                }
+                val result = JSONObject(recognizer.finalResult).optString("text").trim()
+                if (result.isBlank()) {
+                    onDiagnostic("Vosk не услышал фразу. Нажми кнопку и попробуй ещё раз.")
+                    onResult(null)
+                } else {
+                    onDiagnostic("Распознано локально: «${result.take(100)}»")
+                    onResult(result)
+                }
+            } catch (e: Exception) {
+                onDiagnostic("Ошибка встроенного распознавания: ${safeError(e)}")
+                onResult(null)
+            } finally {
+                runCatching { recorder?.stop() }
+                runCatching { recorder?.release() }
+                runCatching { recognizer?.close() }
+            }
+        }
     }
 
     private fun copyAssetTree(context: Context, assetPath: String, destination: File) {
