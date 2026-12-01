@@ -36,7 +36,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p app/src/main/assets/tts app/src/main/jniLibs/x86_64 app/src/main/jniLibs/arm64-v8a
+          mkdir -p app/src/main/assets/tts app/src/main/assets/vosk-model-small-ru-0.22 app/src/main/jniLibs/x86_64 app/src/main/jniLibs/arm64-v8a
           curl --fail --location --retry 3 -o app/src/main/assets/russian_trusted_root_ca_pem.crt https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt
           curl -L --retry 3 -o sherpa-android.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-android.tar.bz2
           mkdir -p sherpa-native
@@ -51,6 +51,9 @@ jobs:
             test -f "app/src/main/jniLibs/$abi/libsherpa-onnx-jni.so"
             echo "Prepared $count Sherpa native libraries for $abi"
           done
+          curl --fail --location --retry 3 -o vosk-ru.zip https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip
+          unzip -q vosk-ru.zip
+          cp -a vosk-model-small-ru-0.22/. app/src/main/assets/vosk-model-small-ru-0.22/
           curl -L --retry 3 -o dmitri.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium.tar.bz2
           mkdir -p dmitri-model
           tar -xjf dmitri.tar.bz2 -C dmitri-model
