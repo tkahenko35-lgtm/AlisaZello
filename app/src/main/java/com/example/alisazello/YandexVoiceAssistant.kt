@@ -2,6 +2,8 @@ package com.example.alisazello
 
 import android.content.Context
 import java.io.File
+import org.vosk.Model
+import org.vosk.Recognizer
 import java.util.Locale
 import android.os.Handler
 import android.os.Looper
@@ -26,7 +28,7 @@ import com.github.csukuangfj.piper.phonemize.piperPhonemizeText
 
 /**
  * Speech pipeline for Zello channel audio:
- * Incoming Zello PCM -> recognition unavailable in this build -> GigaChat -> Piper -> Zello PCM.
+ * Incoming Zello PCM -> offline Vosk Russian STT -> GigaChat -> Piper -> Zello PCM.
  * Manual phone speech is recognized by Android, then sent to GigaChat and the same Piper/Zello output path.
  */
 internal object YandexVoiceAssistant {
@@ -48,6 +50,8 @@ internal object YandexVoiceAssistant {
     @Volatile private var dialogueActive = false
     private val dialogueHistory = java.util.concurrent.ConcurrentHashMap<String, MutableList<Pair<String, String>>>()
     private const val MAX_HISTORY_TURNS = 10
+    @Volatile private var offlineModel: Model? = null
+    private val modelLock = Any()
 
     fun incomingConfiguration(
         onDiagnostic: (String) -> Unit = {},
@@ -97,7 +101,67 @@ internal object YandexVoiceAssistant {
         onDiagnostic: (String) -> Unit = {},
         onReply: (String, ShortArray?) -> Unit
     ) {
-        onDiagnostic("Автоматическое распознавание входящего Zello-аудио отключено: Groq удалён. Нажми «Сказать Ханину» для системного распознавания речи и ответа через GigaChat.")
+        requestWorker.execute {
+            try {
+                onDiagnostic("Распознаю входящую речь локально (Vosk)…")
+                val text = recognizeOffline(context, pcm, sampleRate)
+                if (text.isBlank()) { onDiagnostic("Vosk не распознал речь."); return@execute }
+                onDiagnostic("Распознано: «" + text.take(120) + "»")
+                val cleaned = text.lowercase(Locale.ROOT).replace('ё','е')
+                    .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+                val wake = Regex("(?iu)(?<![\\p{L}])ханин(?:ь|а|у|ом|е)?(?![\\p{L}])")
+                if (!wake.containsMatchIn(cleaned) && !isMusicCommand(cleaned)) {
+                    onDiagnostic("Фраза распознана, но обращения к Ханину нет.")
+                    return@execute
+                }
+                dialogueActive = true
+                val question = wake.replace(cleaned, "").trim()
+                if (Regex("(?i)(стоп|отбой|пока|заканчивай)").containsMatchIn(question)) {
+                    dialogueActive = false
+                    val phrase = "Ладно, отбой. Зови, когда опять понадоблюсь."
+                    onReply(phrase, synthesize(context, phrase)); return@execute
+                }
+                onDiagnostic("Передаю запрос в GigaChat…")
+                val answer = if (isMusicCommand(question)) UniversalMusicController.handle(context, question)
+                    else GigaChatClient.ask(context, gigachatAuthorizationKey, sender, question.ifBlank { "Привет, Ханин!" })
+                onDiagnostic("Синтезирую ответ…")
+                onReply(answer, synthesize(context, answer))
+            } catch (e: Exception) {
+                onDiagnostic("Автоматическая обработка: " + safeError(e))
+            }
+        }
+    }
+
+    private fun recognizeOffline(context: Context, pcm: ShortArray, sampleRate: Int): String {
+        val samples = resample(pcm, sampleRate, TARGET_RATE)
+        val model = synchronized(modelLock) {
+            offlineModel ?: run {
+                val modelDir = File(context.filesDir, "vosk-model-small-ru-0.22")
+                if (!File(modelDir, "am").exists()) copyAssetTree(context, "vosk-model-small-ru-0.22", modelDir)
+                Model(modelDir.absolutePath).also { offlineModel = it }
+            }
+        }
+        val bytes = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
+            samples.forEach { putShort(it) }
+        }.array()
+        val recognizer = Recognizer(model, TARGET_RATE.toFloat())
+        return try {
+            recognizer.acceptWaveForm(bytes, bytes.size)
+            JSONObject(recognizer.finalResult).optString("text").trim()
+        } finally { recognizer.close() }
+    }
+
+    private fun copyAssetTree(context: Context, assetPath: String, destination: File) {
+        destination.mkdirs()
+        val children = context.assets.list(assetPath) ?: emptyArray()
+        for (child in children) {
+            val path = assetPath + "/" + child
+            val target = File(destination, child)
+            val sub = context.assets.list(path) ?: emptyArray()
+            if (sub.isEmpty()) {
+                context.assets.open(path).use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+            } else copyAssetTree(context, path, target)
+        }
     }
 
     /** Manual phone-microphone text request: GigaChat -> existing Piper -> existing Zello queue. */
