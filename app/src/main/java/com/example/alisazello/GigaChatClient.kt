@@ -57,24 +57,34 @@ internal object GigaChatClient {
     }
 
     /**
-     * Accept either the bare Authorization Key or a copied full Basic header.
-     * Also tolerate a raw ClientID:ClientSecret pair by encoding it as required by OAuth.
-     * Never log this value.
+     * Normalize the value entered in the UI into the exact Base64 Authorization Key
+     * expected by GigaChat. A valid Authorization Key is Base64(ClientID:ClientSecret).
      */
     private fun normalizeAuthorizationKey(input: String): String {
-        var value = input.trim().trim('"', '\'')
+        var value = input.trim().removePrefix("\uFEFF").trim().trim('"', '\'')
         value = value.replace(Regex("(?i)^authorization\\s*:\\s*"), "")
         value = value.replace(Regex("(?i)^basic\\s+"), "")
         value = value.filterNot { it.isWhitespace() }
+
+        // If a user pasted ClientID:ClientSecret, encode that pair exactly once.
         if (value.contains(':')) {
-            val decoded = runCatching {
-                String(android.util.Base64.decode(value, android.util.Base64.DEFAULT), StandardCharsets.UTF_8)
-            }.getOrNull()
-            if (decoded != null && decoded.contains(':')) return value
+            require(value.substringBefore(':').isNotBlank() && value.substringAfter(':').isNotBlank()) {
+                "GigaChat: пара Client ID:Client Secret заполнена не полностью"
+            }
             return android.util.Base64.encodeToString(
                 value.toByteArray(StandardCharsets.UTF_8),
                 android.util.Base64.NO_WRAP
             )
+        }
+
+        // Do not send malformed Base64 to Sber: validate it locally and report a useful error.
+        val decoded = runCatching {
+            String(android.util.Base64.decode(value, android.util.Base64.DEFAULT), StandardCharsets.UTF_8)
+        }.getOrElse {
+            throw IllegalArgumentException("GigaChat: ключ не является корректным Base64 Authorization Key")
+        }
+        require(decoded.substringBefore(':').isNotBlank() && decoded.substringAfter(':', "").isNotBlank()) {
+            "GigaChat: ключ Base64 не содержит пару Client ID:Client Secret"
         }
         return value
     }
