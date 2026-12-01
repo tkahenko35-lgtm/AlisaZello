@@ -426,7 +426,7 @@ private fun AlisaApp() {
                 return YandexVoiceAssistant.incomingConfiguration(
                     onDiagnostic = { message -> reconnectHandler.post { assistantDiagnostic = message } }
                 ) { sender, audio, sampleRate ->
-                    YandexVoiceAssistant.processRequest(context, groq, GeminiCredentialStore.read(context), sender, audio, sampleRate,
+                    YandexVoiceAssistant.processRequest(context, groq, GeminiCredentialStore.read(context), GigaChatCredentialStore.read(context), sender, audio, sampleRate,
                         onDiagnostic = { message -> reconnectHandler.post { assistantDiagnostic = message } }
                     ) { _, replyAudio ->
                         if (replyAudio != null && latestAssistantEnabled) {
