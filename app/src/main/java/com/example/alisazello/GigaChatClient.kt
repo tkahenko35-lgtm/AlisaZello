@@ -118,22 +118,44 @@ internal object GigaChatClient {
             messages.put(JSONObject().put("role", "user").put("content", question))
         }
         val body = JSONObject()
-            .put("model", MODEL)
             .put("temperature", 0.82)
             .put("max_tokens", 700)
             .put("messages", messages)
 
-        var responseBytes: ByteArray
         var token = accessToken(context, authorizationKey)
-        try {
-            responseBytes = chatRequest(context, token, body)
-        } catch (e: GigaChatHttpException) {
-            if (e.code != 401) throw e
-            synchronized(this) { cachedToken = null }
-            token = accessToken(context, authorizationKey)
-            responseBytes = chatRequest(context, token, body)
+        val availableModels = runCatching { fetchModels(context, token) }.getOrDefault(emptyList())
+        val modelCandidates = (availableModels.filter { it.contains("GigaChat", ignoreCase = true) } +
+            listOf("GigaChat", "GigaChat-2", "GigaChat-2-Pro", "GigaChat-Pro", "GigaChat-Max"))
+            .distinct()
+        var responseBytes: ByteArray? = null
+        var lastModelError: Exception? = null
+        for (model in modelCandidates) {
+            body.put("model", model)
+            try {
+                responseBytes = chatRequest(context, token, body)
+                break
+            } catch (e: GigaChatHttpException) {
+                if (e.code == 401) {
+                    synchronized(this) { cachedToken = null }
+                    token = accessToken(context, authorizationKey)
+                    try {
+                        responseBytes = chatRequest(context, token, body)
+                        break
+                    } catch (retry: GigaChatHttpException) {
+                        lastModelError = retry
+                        if (retry.code != 404) throw retry
+                    }
+                } else {
+                    lastModelError = e
+                    if (e.code != 404) throw e
+                }
+            }
         }
-        val json = JSONObject(String(responseBytes, StandardCharsets.UTF_8))
+        val successfulBytes = responseBytes ?: throw IllegalStateException(
+            "GigaChat: не удалось подобрать доступную модель. " +
+                (lastModelError?.message ?: "Список моделей не получен или пуст.")
+        )
+        val json = JSONObject(String(successfulBytes, StandardCharsets.UTF_8))
         val answer = json.optJSONArray("choices")
             ?.optJSONObject(0)?.optJSONObject("message")
             ?.optString("content").orEmpty().trim()
@@ -144,6 +166,25 @@ internal object GigaChatClient {
             while (history.size > MAX_HISTORY_MESSAGES) history.removeAt(0)
         }
         return answer.take(900)
+    }
+
+    private fun fetchModels(context: Context, token: String): List<String> {
+        val connection = (URL("https://api.giga.chat/v1/models").openConnection() as HttpsURLConnection).apply {
+            sslSocketFactory = trustedSocketFactory(context)
+            requestMethod = "GET"
+            connectTimeout = 15000
+            readTimeout = 20000
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "HaninAndroid/0.5")
+        }
+        return try {
+            val data = readResponse(connection, "GigaChat models")
+            val array = JSONObject(String(data, StandardCharsets.UTF_8)).optJSONArray("data") ?: JSONArray()
+            (0 until array.length()).mapNotNull { array.optJSONObject(it)?.optString("id")?.takeIf { id -> id.isNotBlank() } }
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun chatRequest(context: Context, token: String, body: JSONObject): ByteArray {
