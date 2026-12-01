@@ -499,7 +499,7 @@ private fun AlisaApp() {
                                 }
                                 runCatching { voiceInputLauncher.launch(intent) }
                                     .onFailure { assistantDiagnostic = "Не удалось запустить распознавание речи: ${it.message}" }
-                            }, modifier = Modifier.fillMaxWidth(), enabled = zelloSession != null && GigaChatCredentialStore.read(context).isNotBlank(), shape = RoundedCornerShape(16.dp)) {
+                            }, modifier = Modifier.fillMaxWidth(), enabled = connectionStatus.startsWith("Подключено") && zelloSession != null && GigaChatCredentialStore.read(context).isNotBlank(), shape = RoundedCornerShape(16.dp)) {
                                 Icon(Icons.Default.Mic, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("Сказать Ханину")
                             }
                             Text("Скажи фразу в системном окне распознавания. В канал уйдёт только синтезированный голос Ханина.", color = Color.LightGray, fontSize = 11.sp)
